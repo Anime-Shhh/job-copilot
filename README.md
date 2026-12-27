@@ -136,6 +136,8 @@ Open http://127.0.0.1:4310. Keep the terminal window open while you use it, and 
 
 If a form has been closed, **Open and fill again** brings it back from your saved answers.
 
+Some sites check for programs when you press Submit and may turn the app's Chrome away. Lever says "There was an error verifying your application". The app doesn't try to get past these checks. Press **Copy answers** instead: it lists every question with your answer and a copy button, so you can finish the form in your normal browser. Then press **I submitted it**.
+
 **Check every form before you submit it.** Pay special attention to the uploaded files, pay, dates and yes or no questions.
 
 ### What the labels mean

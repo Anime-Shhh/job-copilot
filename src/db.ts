@@ -274,6 +274,10 @@ export class Store {
       set: (key, answer) => { this.db.prepare("INSERT OR REPLACE INTO answers (job_id, key, answer) VALUES (?, ?, ?)").run(jobId, key, JSON.stringify(answer)); },
     };
   }
+  /** Puts a note first on an application you haven't sent, once, and moves it to the top of the list. */
+  addNote(jobId: number, note: string, now: number): void {
+    this.db.prepare("UPDATE applications SET note = trim(?1 || ' ' || note), updated_at = ?2 WHERE job_id = ?3 AND state <> 'submitted' AND instr(note, ?1) = 0").run(note, now, jobId);
+  }
   /** Records that you sent an application or skipped it. "ready" takes back a submission that didn't happen. */
   markApplication(jobId: number, state: "submitted" | "skipped" | "ready", now: number): void {
     this.db.prepare("UPDATE applications SET state = ?, updated_at = ?, submitted_at = ?, stage = NULL, stage_at = NULL WHERE job_id = ?").run(state, now, state === "submitted" ? now : null, jobId);

@@ -1,4 +1,5 @@
 import { $, ago, api, el, number } from "./ui.js";
+import { showAnswers } from "./answers.js";
 
 let timer;
 let visible = false;
@@ -64,6 +65,7 @@ function row(a) {
     el("div", { className: "actions" },
       (a.state === "ready" || a.state === "signin") && a.open ? el("button", { type: "button", className: "primary", textContent: a.state === "signin" ? "Show the sign-in page" : "Show the form", onclick: act(`/api/applications/${a.jobId}/show`) }) : null,
       !a.open ? el("button", { type: "button", textContent: a.state === "failed" ? "Try again" : "Open and fill again", onclick: act("/api/apply/start", { jobId: a.jobId }) }) : null,
+      a.answered && a.state !== "skipped" ? el("button", { type: "button", textContent: "Copy answers", onclick: () => showAnswers(a, act(`/api/applications/${a.jobId}/submitted`)).catch(fail) }) : null,
       a.state !== "skipped" ? el("button", { type: "button", textContent: "I submitted it", onclick: act(`/api/applications/${a.jobId}/submitted`) }) : null,
       a.state === "ready" || a.state === "signin" ? el("button", { type: "button", textContent: "Skip", onclick: act(`/api/applications/${a.jobId}/skipped`) }) : null,
       a.state !== "failed" && a.state !== "signin" ? el("a", { href: `/documents/${a.jobId}/form.png`, target: "_blank", rel: "noopener", textContent: "Filled form" }) : null, a.state !== "failed" && a.state !== "signin" ? pdf("resume", "Resume") : null, a.state !== "failed" && a.state !== "signin" ? pdf("letter", "Cover letter") : null,

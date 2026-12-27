@@ -46,6 +46,9 @@ const noteOf = (d: Done): string => {
 };
 
 const SENT = /application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)|thank(?:s| you) for (?:applying|your (?:application|interest|submission))|we(?:'ve| have) received your application/i;
+/** What a site says when its hidden check for programs turns this window away. The check is left alone: you finish that one yourself. */
+const CHECK_FAILED = /error verifying your application|captcha (?:check |verification )?(?:failed|was unsuccessful)|failed (?:the )?captcha/i;
+export const CHECK_NOTE = "Their site's check for programs turned this window away. Press Submit once more there. If it fails again, press Copy answers and finish it in your normal browser.";
 const SENT_URL = /\/(?:confirmation|thanks|thank-you|submitted)\b/i;
 /** While the app is typing, nothing on the page may send the form. */
 const HOLD = `window.__hold ??= (e) => { e.preventDefault(); e.stopImmediatePropagation(); }; document.addEventListener("submit", window.__hold, true)`;
@@ -647,8 +650,10 @@ export function createApplier(o: ApplierOptions) {
         else if (stopped && at && (at.kind === "form" || at.kind === "review") && at.number > stopped.number && at.name !== stopped.page && !wanted.includes(id)) { wanted.unshift(id); begin(false); }
         continue;
       }
-      const sent = SENT_URL.test(page.url()) || (await Promise.all(page.frames().map((f) => f.evaluate(`document.querySelector("input[type=file]") ? "" : document.body.innerText.slice(0, 4000)`).catch(() => "")))).some((t) => SENT.test(String(t)));
+      const seen = (await Promise.all(page.frames().map((f) => f.evaluate(`({ form: !!document.querySelector("input[type=file]"), text: document.body.innerText.slice(0, 60000) })`).catch(() => null)))) as ({ form: boolean; text: string } | null)[];
+      const sent = SENT_URL.test(page.url()) || seen.some((s) => s && !s.form && SENT.test(s.text.slice(0, 4000)));
       if (sent) { o.store.markApplication(id, "submitted", Date.now()); tabs.delete(id); }
+      else if (seen.some((s) => s && CHECK_FAILED.test(s.text))) o.store.addNote(id, CHECK_NOTE, Date.now());
     }
   };
   setInterval(() => void watch().catch(() => {}), 3000).unref();
@@ -752,8 +757,13 @@ export function createApplier(o: ApplierOptions) {
       begin(false);
     },
     stop() { stopper.abort(); wanted.length = 0; makeRoom = false; },
-    state: () => ({ live, plan: o.plan, account: { email: loadResume(`${o.dataDir}/master-resume.json`).contact.email ?? "", password: password.saved, mailOpen }, details: loadDetails(detailsPath), applications: o.store.applications().map((a) => ({ ...a, open: tabs.has(a.jobId), pictured: existsSync(`${o.dataDir}/documents/${a.jobId}-form.png`) })), remaining: o.store.jobsToApply(password.saved).length }),
+    state: () => ({ live, plan: o.plan, account: { email: loadResume(`${o.dataDir}/master-resume.json`).contact.email ?? "", password: password.saved, mailOpen }, details: loadDetails(detailsPath), applications: o.store.applications().map((a) => ({ ...a, open: tabs.has(a.jobId), pictured: existsSync(`${o.dataDir}/documents/${a.jobId}-form.png`), answered: existsSync(`${o.dataDir}/documents/${a.jobId}-fields.json`) })), remaining: o.store.jobsToApply(password.saved).length }),
     saveDetails: (given: Record<string, unknown>) => saveDetails(detailsPath, given),
+    /** What went into the form, in its order, for finishing it by hand somewhere else. */
+    async answers(jobId: number): Promise<{ fields: Live["fields"] } | null> {
+      const saved = await readFile(`${o.dataDir}/documents/${jobId}-fields.json`, "utf8").catch(() => null);
+      return saved ? { fields: (JSON.parse(saved) as { fields: Live["fields"] }).fields } : null;
+    },
     /** A picture of the form as it was filled in. */
     picture: (jobId: number): Promise<Buffer | null> => readFile(`${o.dataDir}/documents/${jobId}-form.png`).catch(() => null),
     async show(jobId: number): Promise<boolean> { const p = tabs.get(jobId); if (p) await p.bringToFront(); return !!p; },

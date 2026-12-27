@@ -23,6 +23,7 @@ const FILES: Record<string, [file: string, type: string]> = {
   "/ui.js": ["ui.js", "text/javascript; charset=utf-8"],
   "/apply.js": ["apply.js", "text/javascript; charset=utf-8"],
   "/applied.js": ["applied.js", "text/javascript; charset=utf-8"],
+  "/answers.js": ["answers.js", "text/javascript; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
 };
@@ -81,6 +82,11 @@ async function handle(app: App, req: IncomingMessage, res: ServerResponse): Prom
       if (!image) return send(res, 404, { error: "Not found" });
       res.writeHead(200, { ...HEADERS, "content-type": "image/png" }).end(image);
       return;
+    }
+    const filled = /^\/api\/applications\/(\d+)\/answers$/.exec(url.pathname)?.[1];
+    if (filled) {
+      const answers = await app.applier.answers(Number(filled));
+      return answers ? send(res, 200, answers) : send(res, 404, { error: "No answers are saved for this one yet" });
     }
     const id = /^\/api\/jobs\/(\d+)$/.exec(url.pathname)?.[1];
     const job = id ? app.store.job(Number(id)) : null;
