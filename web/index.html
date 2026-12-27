@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Copilot</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Job Copilot</h1>
+    <p id="last-check" class="muted" role="status"></p>
+    <button data-task="read" type="button">Read descriptions</button>
+    <button data-task="score" type="button">Score with Claude</button>
+    <button data-task="check" class="primary" type="button">Check for jobs</button>
+    <button id="stop" type="button" hidden>Stop</button>
+  </header>
+
+  <section id="progress" class="progress" aria-label="Check progress" hidden></section>
+
+  <nav class="tabs" id="tabs" aria-label="Job lists">
+    <button type="button" data-view="apply">Apply <span></span></button>
+    <button type="button" data-view="best">Best matches <span></span></button>
+    <button type="button" data-view="possible">Possible <span></span></button>
+    <button type="button" data-view="adjacent">Adjacent <span></span></button>
+    <button type="button" data-view="saved">Saved <span></span></button>
+    <button type="button" data-view="filtered">Filtered out <span></span></button>
+  </nav>
+
+  <form class="filters" id="filters">
+    <input type="search" name="q" placeholder="Search title, company or place" aria-label="Search">
+    <select name="track" aria-label="Field"><option value="">All fields</option></select>
+    <select name="type" aria-label="Type">
+      <option value="">All types</option>
+      <option value="new_grad">New grad</option>
+      <option value="internship">Internship</option>
+      <option value="entry">Level not stated</option>
+    </select>
+    <select name="days" aria-label="Posted">
+      <option value="">Any date</option>
+      <option value="1">Past day</option>
+      <option value="7">Past week</option>
+      <option value="30">Past month</option>
+    </select>
+    <label class="toggle" id="only-yes"><input type="checkbox" name="yes" value="1"> Meets requirements only</label>
+  </form>
+
+  <section id="apply" class="apply" aria-label="Apply" hidden></section>
+
+  <main>
+    <section class="list" aria-label="Jobs">
+      <p id="total" class="muted"></p>
+      <ol id="jobs"></ol>
+      <button id="more" type="button" hidden>Show more</button>
+    </section>
+    <article id="detail" class="detail" aria-live="polite"><p class="muted empty">Pick a job to see its details.</p></article>
+  </main>
+</body>
+</html>

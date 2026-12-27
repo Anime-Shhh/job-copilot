@@ -1,0 +1,10 @@
+{
+  "tone": "confident, plain and specific; sounds like a person, not a template",
+  "words": 330,
+  "paragraphs": 4,
+  "emphasize": [],
+  "avoid": ["passionate", "thrilled", "excited to apply", "perfect fit", "leverage", "delve"],
+  "greeting": "Dear Hiring Team,",
+  "signOff": "Sincerely,",
+  "instructions": ""
+}

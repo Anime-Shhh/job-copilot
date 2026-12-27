@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+
+# Everything personal the app saves: resume, answers, applications, the
+# encrypted Workday password, and a Chrome profile signed in to Gmail
+data/
+# The same files, in case the data folder is moved or renamed
+browser-profile/
+master-resume.json
+applicant.json
+cover-letter-sample.txt
+workday-password.txt
+workday-log.txt
+*.db
+*.db-*
+*.sqlite*
+
+# Personal documents, in upper or lower case
+*.[pP][dD][fF]
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+*.[rR][tT][fF]
+*.[oO][dD][tT]
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Tests are written around your own field and resume. See TESTING.md
+/test/
+
+# Logs, editors and local tool settings
+*.log
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db

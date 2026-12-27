@@ -1,0 +1,72 @@
+{
+  "graduation": "2027-05",
+  "maxYearsExperience": 1,
+  "tracks": [
+    {
+      "id": "ml",
+      "label": "ML & data",
+      "points": 40,
+      "titles": [
+        "machine learning", "ml", "mlops", "ai", "artificial intelligence", "deep learning",
+        "data scien*", "data engineer*", "data analy*", "computer vision", "perception",
+        "applied scien*", "research engineer*", "research scien*", "nlp", "llm*", "reinforcement learning",
+        "generative ai", "genai"
+      ]
+    },
+    {
+      "id": "hardware",
+      "label": "Hardware",
+      "points": 30,
+      "titles": [
+        "analog", "mixed signal", "rf", "rfic", "antenna*", "microwave", "radar", "wireless",
+        "embedded", "firmware", "fpga", "asic", "rtl", "vlsi", "soc", "silicon", "circuit*",
+        "physical design", "design verification", "verification engineer*", "formal verification",
+        "validation engineer*", "test engineer*", "test and validation", "product engineer*",
+        "signal processing", "signal integrity", "dsp", "hardware", "electronic*", "pcb", "semiconductor*",
+        "robotic*", "controls engineer*", "control systems", "avionics", "power electronics"
+      ]
+    },
+    {
+      "id": "adjacent",
+      "label": "Adjacent",
+      "points": 20,
+      "titles": [
+        "electrical engineer*", "electrical", "systems engineer*", "system engineer*", "photonic*", "optical", "optics",
+        "instrumentation", "device engineer*", 
+        "validation", "verification", "application* engineer*", "integration engineer*", "network engineer*",
+        "communications engineer*", "computer engineer*", "mechatronic*", "autonomy", "sensor*", "emi", "emc",
+        "engineering rotational", "engineering development program"
+      ]
+    }
+  ],
+  "excludeTitles": [
+    "mep", "hvac", "construction", "building", "substation*", "utility", "utilities", "relay",
+    "power system*", "power engineer*", "power distribution", "power delivery engineer*", "transmission", "distribution engineer*",
+    "protection engineer*", "electrician", "technician", "soc analyst*", "security operations", "trainer*", "rater*", "annotat*", "tutor*", "labeling", "labeler*", "product management", "model risk",
+    "language evaluator*", "conversation recording", "speech tester*", "native speaker*", "linguist*", "data verification", "ai data specialist*", "human in the loop",
+    "business partner*", "merchant", "supply chain", "procurement", "planner", "planning", "accounting", "gtm", "go to market", "foreman", "surveyor*",
+    "site reliability", "it systems", "business systems", "quality systems", "desktop systems", "distributed systems", "electrical designer*",
+    "sales", "account executive", "account manager", "marketing", "recruit*", "counsel", "nurse", "clinical",
+    "stormwater", "civil", "structural", "water", "roadway", "plumbing", "teacher", "professor", "faculty"
+  ],
+  "seniorTitles": [
+    "senior", "sr", "staff", "principal", "lead", "manager", "director", "head of", "vp", "vice president",
+    "architect", "distinguished", "expert", "ii", "iii", "iv", "phd", "postdoc*", "post doctoral", "postdoctoral", "mid level", "experienced"
+  ],
+  "lowerRankTitles": ["data analy*", "business intelligence", "power electronics", "power", "dc/dc"],
+  "skills": [
+    "Python", "PyTorch", "TensorFlow", "scikit-learn", "pandas", "LangChain", "Hugging Face", "RAG",
+    "machine learning", "deep learning", "signal processing", "MATLAB", "C++", "Java", "Verilog", "RISC-V",
+    "KiCad", "Altium", "LTspice", "Cadence", "Virtuoso", "oscilloscope", "embedded systems", "embedded software", "firmware", "analog", "statistics"
+  ],
+  "favoriteCompanies": [],
+  "blockedCompanies": ["TSMG", "RWS", "Welo Global", "NoGigiddy", "Appen", "DataAnnotation", "Outlier", "OneForma", "Lionbridge", "TELUS Digital"],
+  "constructionCompanies": [
+    "WSP", "AECOM", "Burns & McDonnell", "Black & Veatch", "Kimley Horn", "HDR", "Stantec", "Syska Hennessy", "Kiewit",
+    "Turner Construction", "Arup", "Sargent & Lundy", "Geosyntec", "POWER Engineers", "Tetra Tech", "HNTB", "Michael Baker"
+  ],
+  "claude": { "model": "claude-haiku-5-5", "effort": "low", "jobsPerCall": 8, "maxJobsPerDay": 4000,
+    "documentModel": "claude-opus-5-6", "documentEffort": "medium", "pauseAtPercent": 85 },
+  "apply": { "maxOpenForms": 20, "agreeToRequired": true },
+  "schedule": { "listsEveryHours": 3, "boardsEveryHours": 24 }
+}
