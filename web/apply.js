@@ -1,15 +1,27 @@
 import { $, ago, api, el, number } from "./ui.js";
 import { showAnswers } from "./answers.js";
+import { openWatch, stepText, updateWatch } from "./watch.js";
 
 let timer;
 let visible = false;
 let built = false;
 let lastList = "";
-let wasBusy = false;
+let olderOpen = false;
+/** Filters for the list. Any mix can be on, and with none on everything shows. */
+const FILTERS = { full: "Full-time", intern: "Internships", needs: "Needs you" };
+const on = new Set();
+const kindOf = (a) => (a.type === "internship" ? "intern" : "full");
+/** There's more to do than checking it and pressing Submit. */
+const needsYou = (a) => a.needs.length > 0 || a.state === "signin" || a.state === "failed";
+/** Full-time and Internships add to each other; Needs you narrows down whatever they show. */
+const passes = (a, set) => ((!set.has("full") && !set.has("intern")) || set.has(kindOf(a))) && (!set.has("needs") || needsYou(a));
+const day = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric", ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 const percent = (n) => (n == null ? "not known yet" : `${Math.round(n * 100)}%`);
 const fail = (err) => { $("#apply-note").textContent = err.message; };
 
-export async function applyToJob(jobId) { await api("/api/apply/start", { jobId }); }
+/** Starts one job and opens the popup that shows it being written and filled in. */
+export async function applyToJob(job) { await api("/api/apply/start", { jobId: job.jobId }); openWatch(job); }
+const startAll = async () => { await api("/api/apply/start", {}); openWatch(); };
 
 export function showApply(on) {
   visible = on;
@@ -37,34 +49,27 @@ function build(s) {
     el("button", { type: "submit", className: "primary", textContent: "Save password" }), " ", el("button", { type: "button", textContent: "Forget it", onclick: () => savePassword("", "Forgotten.") }), " ",
     el("button", { type: "button", textContent: "Connect Gmail", onclick: () => api("/api/apply/gmail", {}).then(() => tell("Sign in to Gmail in the window that opened, then close that window."), (err) => tell(err.message)) }), " ", said,
     el("p", { className: "muted", textContent: "Connect Gmail opens the app's own Chrome so you can sign in there once. After that, the app searches it for Workday's verification emails and opens the link in them. It doesn't open other mail." }));
-  const sheet = (id, title) => el("section", { className: "sheet", id }, el("h3", { textContent: title }), el("div"));
   $("#apply").replaceChildren(
-    el("div", { className: "now" }, el("div", {}, el("h2", { id: "apply-job" }), el("p", { id: "apply-step", role: "status" }), el("p", { id: "apply-note", className: "error" }), el("p", { id: "apply-plan", className: "muted" })),
-      el("button", { id: "apply-start", type: "button", className: "primary", onclick: () => api("/api/apply/start", {}).then(tick, fail) }), el("button", { id: "apply-stop", type: "button", textContent: "Stop", onclick: () => api("/api/apply/stop", {}).then(tick, fail) })),
-    el("details", { open: !s.details.city }, el("summary", { textContent: "Your details" }), form),
-    el("details", { open: !s.account.password }, el("summary", { textContent: "Workday account" }), account),
-    el("div", { className: "sheets" }, sheet("live-resume", "Resume"), sheet("live-letter", "Cover letter"), sheet("live-form", "Application form")),
-    el("div", { id: "applications" }));
+    el("aside", { className: "side", ariaLabel: "Filter and your details" },
+      el("div", { className: "kinds", role: "group", ariaLabel: "Show only" }, ...Object.entries(FILTERS).map(([value, label]) => el("button", { type: "button", value, onclick: () => { if (!on.delete(value)) on.add(value); void tick(); } }, label, " ", el("span")))),
+      el("details", { open: !s.details.city }, el("summary", { textContent: "Your details" }), form),
+      el("details", { open: !s.account.password }, el("summary", { textContent: "Workday account" }), account)),
+    el("div", { className: "queue" },
+      el("div", { className: "now" }, el("div", {}, el("h2", { id: "apply-job" }), el("p", { id: "apply-step", role: "status" }), el("p", { id: "apply-note", className: "error" }), el("p", { id: "apply-plan", className: "muted" })),
+        el("button", { id: "apply-start", type: "button", className: "primary", onclick: () => startAll().then(tick, fail) }), el("button", { id: "apply-watch", type: "button", textContent: "Watch", onclick: () => { openWatch(); void tick(); } }), el("button", { id: "apply-stop", type: "button", textContent: "Stop", onclick: () => api("/api/apply/stop", {}).then(tick, fail) })),
+      el("div", { id: "applications" })));
   built = true;
-}
-
-/** Replaces a sheet's contents and follows the writing, unless you've scrolled up to read. */
-function fillSheet(id, nodes, empty) {
-  const box = $(`#${id}`);
-  const following = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  box.querySelector("div").replaceChildren(...(nodes.length ? nodes : [el("p", { className: "muted", textContent: empty })]));
-  if (following) box.scrollTop = box.scrollHeight;
 }
 
 function row(a) {
   const act = (path, body = {}) => () => api(path, body).then(tick, fail);
   const pdf = (kind, label) => el("a", { href: `/documents/${a.jobId}/${kind}.pdf`, target: "_blank", rel: "noopener", textContent: label });
-  return el("li", {}, el("strong", { textContent: a.title }), el("span", { className: "meta", textContent: `${a.company} · ${ago(a.updatedAt)}` }),
+  return el("li", {}, el("strong", { textContent: a.title }), el("span", { className: "meta", textContent: `${a.company} · ${a.postedAt ? `posted ${day(a.postedAt)} (${ago(a.postedAt)})` : "posting date not given"}` }),
     a.note ? el("p", { className: "muted", textContent: a.note }) : null,
     a.state === "ready" && a.needs.length ? el("div", {}, el("p", { className: "yours", textContent: `Needs you (${a.needs.length})` }), el("ul", {}, ...a.needs.map((n) => el("li", {}, n.label, el("span", { className: "muted", textContent: ` ${n.why}` }))))) : null,
     el("div", { className: "actions" },
       (a.state === "ready" || a.state === "signin") && a.open ? el("button", { type: "button", className: "primary", textContent: a.state === "signin" ? "Show the sign-in page" : "Show the form", onclick: act(`/api/applications/${a.jobId}/show`) }) : null,
-      !a.open ? el("button", { type: "button", textContent: a.state === "failed" ? "Try again" : "Open and fill again", onclick: act("/api/apply/start", { jobId: a.jobId }) }) : null,
+      !a.open ? el("button", { type: "button", textContent: a.state === "failed" ? "Try again" : "Open and fill again", onclick: () => applyToJob(a).then(tick, fail) }) : null,
       a.answered && a.state !== "skipped" ? el("button", { type: "button", textContent: "Copy answers", onclick: () => showAnswers(a, act(`/api/applications/${a.jobId}/submitted`)).catch(fail) }) : null,
       a.state !== "skipped" ? el("button", { type: "button", textContent: "I submitted it", onclick: act(`/api/applications/${a.jobId}/submitted`) }) : null,
       a.state === "ready" || a.state === "signin" ? el("button", { type: "button", textContent: "Skip", onclick: act(`/api/applications/${a.jobId}/skipped`) }) : null,
@@ -80,24 +85,33 @@ async function tick() {
     if (!built) build(s);
     const { live } = s;
     busy = live.running;
-    if (busy && !wasBusy) $("#apply details").open = false; // makes room to watch
-    wasBusy = busy;
     $("#apply-job").textContent = live.job ? `${live.job.title} · ${live.job.company}` : "Go through every posting";
-    $("#apply-step").textContent = live.step ? live.step + (live.waitingUntil ? ` at ${new Date(live.waitingUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "") : "For each one, best first: write a resume and cover letter, then fill in the form in Chrome. You press Submit, and it moves to the Applied tab.";
+    $("#apply-step").textContent = live.step ? stepText(live) : "For each one, best first: write a resume and cover letter, then fill in the form in Chrome. You press Submit, and it moves to the Applied tab.";
     $("#apply-note").textContent = live.note;
     $("#apply-plan").textContent = `Claude plan used: ${percent(s.plan.fiveHour)} of the 5-hour limit, ${percent(s.plan.week)} of the week · ${number(s.remaining)} postings to go`;
     $("#apply-start").hidden = busy;
-    $("#apply-stop").hidden = !busy;
+    $("#apply-stop").hidden = $("#apply-watch").hidden = !busy;
+    updateWatch(s);
     $("#apply-start").textContent = live.job ? "Continue" : "Start applying";
-    fillSheet("live-resume", live.resume.flatMap((e) => [el("strong", { textContent: e.heading }), el("ul", {}, ...e.lines.map((l) => el("li", { textContent: l })))]), "Appears here as it's written.");
-    fillSheet("live-letter", live.letter.map((p) => el("p", { textContent: p })), "Appears here as it's written.");
-    fillSheet("live-form", live.fields.length ? [el("dl", {}, ...live.fields.flatMap((f) => [el("dt", { textContent: f.label }), el("dd", { className: f.yours ? "yours" : "", textContent: f.yours ? "Left for you" : f.answer })]))] : [], "Answers appear here as they go into the form.");
-    const list = JSON.stringify(s.applications);
+    const list = [...on].sort().join() + JSON.stringify(s.applications);
     if (list !== lastList) {
       lastList = list;
-      const group = (title, state) => { const items = s.applications.filter((a) => a.state === state); return items.length ? [el("h2", { textContent: `${title} (${items.length})` }), el("ul", { className: "applications" }, ...items.map(row))] : []; };
-      $("#applications").replaceChildren(...group("Sign in to carry on", "signin"), ...group("Ready for you to check and submit", "ready"), ...group("Couldn't prepare", "failed"), ...group("Skipped", "skipped"));
-      document.querySelector('[data-view="apply"] span').textContent = number(s.applications.filter((a) => a.state === "ready").length);
+      // Internships past the age you set are kept, but out of the way. One that's open in Chrome stays where it was.
+      const past = (a) => a.old && !a.open && a.state !== "skipped" && a.state !== "submitted";
+      const shown = s.applications.filter((a) => passes(a, on));
+      const waiting = s.applications.filter((a) => !past(a) && !["submitted", "skipped"].includes(a.state));
+      for (const b of document.querySelectorAll(".kinds button")) {
+        b.setAttribute("aria-pressed", String(on.has(b.value)));
+        // How many of this one there are, given the other kind of filter.
+        const alone = new Set(b.value === "needs" ? [...on, "needs"] : [b.value, ...(on.has("needs") ? ["needs"] : [])]);
+        b.querySelector("span").textContent = number(waiting.filter((a) => passes(a, alone)).length);
+      }
+      const older = shown.filter(past);
+      const group = (title, state) => { const items = shown.filter((a) => a.state === state && !past(a)); return items.length ? [el("h2", { textContent: `${title} (${items.length})` }), el("ul", { className: "applications" }, ...items.map(row))] : []; };
+      const nothing = !shown.some((a) => waiting.includes(a)) && waiting.length ? [el("p", { className: "muted", textContent: "Nothing waiting for you matches these filters." })] : [];
+      $("#applications").replaceChildren(...nothing, ...group("Sign in to carry on", "signin"), ...group("Ready for you to check and submit", "ready"), ...group("Couldn't prepare", "failed"), ...group("Skipped", "skipped"),
+        ...(older.length ? [el("details", { open: olderOpen, ontoggle: (e) => { olderOpen = e.currentTarget.open; } }, el("summary", { textContent: `Older internships, or with no posting date (${older.length})` }), el("ul", { className: "applications" }, ...older.map(row)))] : []));
+      document.querySelector('[data-view="apply"] span').textContent = number(s.applications.filter((a) => a.state === "ready" && !past(a)).length);
       document.querySelector('[data-view="applied"] span').textContent = number(s.applications.filter((a) => a.state === "submitted").length);
     }
   } catch (err) { if (built) fail(err); }

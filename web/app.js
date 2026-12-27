@@ -67,7 +67,7 @@ async function select(id) {
     el("p", { className: "meta", textContent: [TYPES[j.type], trackLabel(j.track), j.postedAt && `posted ${ago(j.postedAt)}`, !j.open && "no longer listed"].filter(Boolean).join(" · ") }),
     el("div", { className: "actions" },
       el("a", { className: "primary", href: j.url, target: "_blank", rel: "noopener noreferrer", textContent: "Open posting" }),
-      j.hasDescription ? el("button", { type: "button", textContent: "Apply to this one", onclick: () => applyToJob(id).then(() => showView("apply"), report) }) : null,
+      j.hasDescription ? el("button", { type: "button", textContent: "Apply to this one", onclick: () => applyToJob({ jobId: id, title: j.title, company: j.company }).then(() => showView("apply"), report) }) : null,
       j.status === "saved" ? el("button", { type: "button", textContent: "Remove from saved", onclick: set("new") }) : el("button", { type: "button", textContent: "Save", onclick: set("saved") }),
       j.status === "hidden" ? el("button", { type: "button", textContent: "Unhide", onclick: set("new") }) : el("button", { type: "button", textContent: "Hide", onclick: set("hidden") })),
     el("strong", { className: `verdict ${j.verdict}`, textContent: fitLabel(j) + verdictLabel(j) }),

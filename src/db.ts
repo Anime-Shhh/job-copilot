@@ -94,6 +94,13 @@ const RANK = "COALESCE(j.fit, MIN(j.score, 100) * 0.6)";
 const BEST_URL = `(SELECT p.url FROM postings p WHERE p.job_id = j.id ORDER BY (p.live = 1 AND p.closed_by_board = 0) DESC,
   CASE WHEN p.source LIKE 'jobright%' THEN 2 WHEN p.source LIKE 'simplify%' THEN 1 ELSE 0 END LIMIT 1)`;
 
+/**
+ * When the newest posting that's still open went up. The same posting can be in several places, and a list may have
+ * found it late, so each posting counts from its earliest date.
+ */
+const POSTED = `COALESCE((SELECT MAX(first) FROM (SELECT MIN(p.posted_at) AS first FROM postings p
+  WHERE p.job_id = j.id AND p.live = 1 AND p.closed_by_board = 0 AND p.identity IS NOT NULL GROUP BY p.identity)), j.posted_at)`;
+
 const ACTIVE = `j.status = 'new' AND ${LIVE}`;
 const IN_VIEW = {
   best: `${ACTIVE} AND ${VERDICT} = 'yes' AND j.track <> 'adjacent'`,
@@ -211,7 +218,7 @@ export class Store {
   setDescription(jobId: number, text: string): void { this.db.prepare("UPDATE jobs SET description = ? WHERE id = ?").run(text, jobId); }
 
   facts(jobId: number): JobFacts | null {
-    const r = this.db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as Row | undefined;
+    const r = this.db.prepare(`SELECT j.*, ${POSTED} AS posted FROM jobs j WHERE j.id = ?`).get(jobId) as Row | undefined;
     return r ? toFacts(r) : null;
   }
   *allFacts(): Generator<{ id: number; facts: JobFacts }> {
@@ -287,10 +294,10 @@ export class Store {
   setStage(jobId: number, stage: Stage, now: number): boolean {
     return this.db.prepare("UPDATE applications SET stage = ?, stage_at = ? WHERE job_id = ? AND state = 'submitted'").run(stage, now, jobId).changes > 0;
   }
-  applications(): (Application & { jobId: number; title: string; company: string; updatedAt: number; submittedAt: number | null; stage: Stage; stageAt: number | null; papers: string[] })[] {
-    return (this.db.prepare("SELECT a.*, j.title, j.company, (SELECT json_group_array(d.kind) FROM documents d WHERE d.job_id = a.job_id) AS papers FROM applications a JOIN jobs j ON j.id = a.job_id ORDER BY a.updated_at DESC").all() as Row[]).map((r) => ({
-      jobId: r.job_id as number, title: r.title as string, company: r.company as string, state: r.state as ApplicationState, url: r.url as string,
-      needs: JSON.parse(r.needs as string) as Need[], note: r.note as string, updatedAt: r.updated_at as number, submittedAt: r.submitted_at as number | null,
+  applications(): (Application & { jobId: number; title: string; company: string; type: JobType | null; postedAt: number | null; updatedAt: number; submittedAt: number | null; stage: Stage; stageAt: number | null; papers: string[] })[] {
+    return (this.db.prepare(`SELECT a.*, j.title, j.company, j.type, ${POSTED} AS posted, (SELECT json_group_array(d.kind) FROM documents d WHERE d.job_id = a.job_id) AS papers FROM applications a JOIN jobs j ON j.id = a.job_id ORDER BY a.updated_at DESC`).all() as Row[]).map((r) => ({
+      jobId: r.job_id as number, title: r.title as string, company: r.company as string, type: r.type as JobType | null, state: r.state as ApplicationState, url: r.url as string,
+      needs: JSON.parse(r.needs as string) as Need[], note: r.note as string, postedAt: r.posted as number | null, updatedAt: r.updated_at as number, submittedAt: r.submitted_at as number | null,
       stage: (r.stage ?? "applied") as Stage, stageAt: r.stage_at as number | null, papers: list(r.papers) }));
   }
 
@@ -332,21 +339,21 @@ export class Store {
     if (q.track) { where.push("j.track = ?"); args.push(q.track); }
     if (q.type) { where.push("j.type = ?"); args.push(q.type); }
     if (q.onlyYes) where.push(`${VERDICT} = 'yes'`);
-    if (q.newSince) { where.push("COALESCE(j.posted_at, j.first_seen) >= ?"); args.push(q.newSince); }
+    if (q.newSince) { where.push(`COALESCE(${POSTED}, j.first_seen) >= ?`); args.push(q.newSince); }
     for (const word of (q.search ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6)) {
       where.push("instr(lower(j.title || ' ' || j.company || ' ' || j.locations), ?) > 0");
       args.push(word);
     }
     const from = `FROM jobs j WHERE ${where.join(" AND ")}`;
     const total = (this.db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...args) as Row).n as number;
-    const rows = this.db.prepare(`SELECT j.*, ${BEST_URL} AS url, ${LIVE} AS is_open, ${VERDICT} AS shown_verdict,
+    const rows = this.db.prepare(`SELECT j.*, ${POSTED} AS posted, ${BEST_URL} AS url, ${LIVE} AS is_open, ${VERDICT} AS shown_verdict,
       (SELECT json_group_array(DISTINCT p.source) FROM postings p WHERE p.job_id = j.id) AS sources
       ${from} ORDER BY ${RANK} DESC, COALESCE(j.posted_at, j.first_seen) DESC, j.id LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
     return { total, jobs: rows.map(toJobRow) };
   }
 
   job(id: number): (JobRow & { description: string | null }) | null {
-    const r = this.db.prepare(`SELECT j.*, ${BEST_URL} AS url, ${LIVE} AS is_open, ${VERDICT} AS shown_verdict,
+    const r = this.db.prepare(`SELECT j.*, ${POSTED} AS posted, ${BEST_URL} AS url, ${LIVE} AS is_open, ${VERDICT} AS shown_verdict,
       (SELECT json_group_array(DISTINCT p.source) FROM postings p WHERE p.job_id = j.id) AS sources FROM jobs j WHERE j.id = ?`).get(id) as Row | undefined;
     return r ? { ...toJobRow(r), description: r.description as string | null } : null;
   }
@@ -380,14 +387,14 @@ export class Store {
 function toFacts(r: Row): JobFacts {
   return {
     company: r.company as string, title: r.title as string, locations: list(r.locations), typeHint: r.type_hint as JobType | null,
-    terms: list(r.terms), degrees: list(r.degrees), description: r.description as string | null, postedAt: r.posted_at as number | null,
+    terms: list(r.terms), degrees: list(r.degrees), description: r.description as string | null, postedAt: r.posted as number | null,
   };
 }
 
 function toJobRow(r: Row): JobRow {
   return {
     id: r.id as number, company: r.company as string, title: r.title as string, locations: list(r.locations), track: r.track as string,
-    type: r.type as JobType, verdict: r.shown_verdict as Verdict, notes: list(r.notes), score: r.score as number, postedAt: r.posted_at as number | null,
+    type: r.type as JobType, verdict: r.shown_verdict as Verdict, notes: list(r.notes), score: r.score as number, postedAt: r.posted as number | null,
     firstSeen: r.first_seen as number, status: r.status as Status, url: r.url as string,
     sources: list(r.sources), open: r.is_open === 1, hasDescription: r.description !== null,
     fit: r.fit as number | null, fitReason: r.fit_reason as string | null, missing: list(r.fit_missing),

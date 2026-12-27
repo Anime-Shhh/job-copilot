@@ -18,6 +18,7 @@ import { interpretPage } from "./pages.ts";
 import type { Preferences } from "./preferences.ts";
 import { loadResume } from "./resume.ts";
 import { companyKey, titleKey } from "./text.ts";
+import { tooOld } from "./evaluate.ts";
 
 /** What the live view shows. */
 export interface Live {
@@ -757,7 +758,7 @@ export function createApplier(o: ApplierOptions) {
       begin(false);
     },
     stop() { stopper.abort(); wanted.length = 0; makeRoom = false; },
-    state: () => ({ live, plan: o.plan, account: { email: loadResume(`${o.dataDir}/master-resume.json`).contact.email ?? "", password: password.saved, mailOpen }, details: loadDetails(detailsPath), applications: o.store.applications().map((a) => ({ ...a, open: tabs.has(a.jobId), pictured: existsSync(`${o.dataDir}/documents/${a.jobId}-form.png`), answered: existsSync(`${o.dataDir}/documents/${a.jobId}-fields.json`) })), remaining: o.store.jobsToApply(password.saved).length }),
+    state: () => ({ live, plan: o.plan, account: { email: loadResume(`${o.dataDir}/master-resume.json`).contact.email ?? "", password: password.saved, mailOpen }, details: loadDetails(detailsPath), applications: o.store.applications().map((a) => ({ ...a, open: tabs.has(a.jobId), pictured: existsSync(`${o.dataDir}/documents/${a.jobId}-form.png`), answered: existsSync(`${o.dataDir}/documents/${a.jobId}-fields.json`), old: tooOld(a.type, a.postedAt, o.prefs(), Date.now()) })), remaining: o.store.jobsToApply(password.saved).length }),
     saveDetails: (given: Record<string, unknown>) => saveDetails(detailsPath, given),
     /** What went into the form, in its order, for finishing it by hand somewhere else. */
     async answers(jobId: number): Promise<{ fields: Live["fields"] } | null> {

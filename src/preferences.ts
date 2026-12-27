@@ -8,6 +8,8 @@ interface TrackConfig { id: string; label: string; points: number; titles: strin
 interface PreferencesFile {
   graduation: string;
   maxYearsExperience: number;
+  /** Older internships are filtered out. Leave it out for no limit. */
+  internshipsPostedWithinDays?: number;
   tracks: TrackConfig[];
   excludeTitles: string[];
   seniorTitles: string[];
@@ -27,6 +29,7 @@ export interface Preferences {
   hash: string;
   graduation: Date;
   maxYears: number;
+  internshipDays: number | null;
   tracks: { id: string; label: string; points: number; pattern: RegExp }[];
   exclude: RegExp;
   senior: RegExp;
@@ -62,6 +65,7 @@ export function parsePreferences(json: string): Preferences {
     hash: createHash("sha256").update(json).digest("hex").slice(0, 16),
     graduation,
     maxYears: f.maxYearsExperience,
+    internshipDays: f.internshipsPostedWithinDays ?? null,
     tracks: f.tracks.map((t) => ({ id: t.id, label: t.label, points: t.points, pattern: phrases(t.titles) })),
     exclude: phrases(f.excludeTitles),
     senior: phrases(f.seniorTitles),
