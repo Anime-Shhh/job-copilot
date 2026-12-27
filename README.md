@@ -190,9 +190,27 @@ In `config/preferences.json`, the `claude` section sets the models and how many 
 
 ## Where the jobs come from
 
-Simplify's and Jobright's public GitHub lists, company boards on Greenhouse, Lever and Ashby, and the job indexes of Workday employers that allow it. It never signs in to a job search site. It follows each site's rules for programs and leaves a site alone when it refuses.
+Everything comes from public pages. The app never signs in to a job search site to find jobs.
 
-Some sites and employers restrict automated applications. Check their terms, since how you use this is up to you.
+| Source | How it's read |
+|---|---|
+| Public lists on GitHub by [Simplify](https://github.com/SimplifyJobs) and [Jobright](https://github.com/jobright-ai) | Downloads the list files. They also show which companies to look at next |
+| Company boards on Greenhouse, Lever and Ashby | Each service's public job feed, made for showing a company's openings |
+| Workday employers | The job index the employer publishes, only where its `robots.txt` clearly allows it |
+| Postings that came without a description | Opens the employer's page in Chrome and reads the text |
+
+The same job from several places is merged into one, and a job closes when the company's own board no longer lists it.
+
+**How it treats those sites**
+
+- It says what it is (`job-copilot`) when it downloads lists and feeds, and doesn't hide that a program is controlling Chrome.
+- It limits how fast it reads each site, and slows down when a site asks it to.
+- Before opening a posting's page, it checks the site's `robots.txt` and skips pages that are off limits. Pages open one at a time per site, at least 2 seconds apart.
+- If a site refuses, it stops reading there. It doesn't try to get around blocks or CAPTCHAs.
+
+This repo contains no job data. Each person's copy collects its own and keeps it in `data/`. The lists it reads are set in `LISTS` in `src/sources/lists.ts`. Their names include the year, so update them each season.
+
+This project isn't connected to any of these companies. Some sites and employers restrict automated reading or applications, so check their terms. How you use this is up to you.
 
 ## Work on the code
 
