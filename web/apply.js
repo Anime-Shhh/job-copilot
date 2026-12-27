@@ -58,13 +58,13 @@ function fillSheet(id, nodes, empty) {
 function row(a) {
   const act = (path, body = {}) => () => api(path, body).then(tick, fail);
   const pdf = (kind, label) => el("a", { href: `/documents/${a.jobId}/${kind}.pdf`, target: "_blank", rel: "noopener", textContent: label });
-  return el("li", {}, el("strong", { textContent: a.title }), el("span", { className: "meta", textContent: `${a.company} · ${a.state === "submitted" ? `submitted ${ago(a.submittedAt)}` : ago(a.updatedAt)}` }),
+  return el("li", {}, el("strong", { textContent: a.title }), el("span", { className: "meta", textContent: `${a.company} · ${ago(a.updatedAt)}` }),
     a.note ? el("p", { className: "muted", textContent: a.note }) : null,
     a.state === "ready" && a.needs.length ? el("div", {}, el("p", { className: "yours", textContent: `Needs you (${a.needs.length})` }), el("ul", {}, ...a.needs.map((n) => el("li", {}, n.label, el("span", { className: "muted", textContent: ` ${n.why}` }))))) : null,
     el("div", { className: "actions" },
       (a.state === "ready" || a.state === "signin") && a.open ? el("button", { type: "button", className: "primary", textContent: a.state === "signin" ? "Show the sign-in page" : "Show the form", onclick: act(`/api/applications/${a.jobId}/show`) }) : null,
-      a.state !== "submitted" && !a.open ? el("button", { type: "button", textContent: a.state === "failed" ? "Try again" : "Open and fill again", onclick: act("/api/apply/start", { jobId: a.jobId }) }) : null,
-      a.state === "ready" ? el("button", { type: "button", textContent: "I submitted it", onclick: act(`/api/applications/${a.jobId}/submitted`) }) : null,
+      !a.open ? el("button", { type: "button", textContent: a.state === "failed" ? "Try again" : "Open and fill again", onclick: act("/api/apply/start", { jobId: a.jobId }) }) : null,
+      a.state !== "skipped" ? el("button", { type: "button", textContent: "I submitted it", onclick: act(`/api/applications/${a.jobId}/submitted`) }) : null,
       a.state === "ready" || a.state === "signin" ? el("button", { type: "button", textContent: "Skip", onclick: act(`/api/applications/${a.jobId}/skipped`) }) : null,
       a.state !== "failed" && a.state !== "signin" ? el("a", { href: `/documents/${a.jobId}/form.png`, target: "_blank", rel: "noopener", textContent: "Filled form" }) : null, a.state !== "failed" && a.state !== "signin" ? pdf("resume", "Resume") : null, a.state !== "failed" && a.state !== "signin" ? pdf("letter", "Cover letter") : null,
       el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer", textContent: "Posting" })));
@@ -81,7 +81,7 @@ async function tick() {
     if (busy && !wasBusy) $("#apply details").open = false; // makes room to watch
     wasBusy = busy;
     $("#apply-job").textContent = live.job ? `${live.job.title} · ${live.job.company}` : "Go through every posting";
-    $("#apply-step").textContent = live.step ? live.step + (live.waitingUntil ? ` at ${new Date(live.waitingUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "") : "For each one, best first: write a resume and cover letter, then fill in the form in Chrome. You press Submit.";
+    $("#apply-step").textContent = live.step ? live.step + (live.waitingUntil ? ` at ${new Date(live.waitingUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "") : "For each one, best first: write a resume and cover letter, then fill in the form in Chrome. You press Submit, and it moves to the Applied tab.";
     $("#apply-note").textContent = live.note;
     $("#apply-plan").textContent = `Claude plan used: ${percent(s.plan.fiveHour)} of the 5-hour limit, ${percent(s.plan.week)} of the week · ${number(s.remaining)} postings to go`;
     $("#apply-start").hidden = busy;
@@ -94,8 +94,9 @@ async function tick() {
     if (list !== lastList) {
       lastList = list;
       const group = (title, state) => { const items = s.applications.filter((a) => a.state === state); return items.length ? [el("h2", { textContent: `${title} (${items.length})` }), el("ul", { className: "applications" }, ...items.map(row))] : []; };
-      $("#applications").replaceChildren(...group("Sign in to carry on", "signin"), ...group("Ready for you to check and submit", "ready"), ...group("Submitted", "submitted"), ...group("Couldn't prepare", "failed"), ...group("Skipped", "skipped"));
+      $("#applications").replaceChildren(...group("Sign in to carry on", "signin"), ...group("Ready for you to check and submit", "ready"), ...group("Couldn't prepare", "failed"), ...group("Skipped", "skipped"));
       document.querySelector('[data-view="apply"] span').textContent = number(s.applications.filter((a) => a.state === "ready").length);
+      document.querySelector('[data-view="applied"] span').textContent = number(s.applications.filter((a) => a.state === "submitted").length);
     }
   } catch (err) { if (built) fail(err); }
   if (visible) timer = setTimeout(tick, busy ? 500 : 3000);

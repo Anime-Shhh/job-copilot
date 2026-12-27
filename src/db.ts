@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, started_at INTEGER NOT 
 
 /** Columns added after the first version; older databases get them when opened. */
 const ADDED_COLUMNS: Record<string, string> = { fit: "INTEGER", qualifies: "TEXT", fit_reason: "TEXT", fit_missing: "TEXT", fit_key: "TEXT", fit_at: "INTEGER", pay: "TEXT" };
+const ADDED_TO_APPLICATIONS: Record<string, string> = { stage: "TEXT", stage_at: "INTEGER" };
 
 export type Status = "new" | "saved" | "hidden" | "applied";
 export type View = "best" | "possible" | "adjacent" | "saved" | "filtered";
@@ -60,6 +61,9 @@ export interface ApplyJob { id: number; title: string; company: string; descript
 /** Something on a form that is left for you, and why. */
 export interface Need { label: string; why: string }
 export type ApplicationState = "ready" | "signin" | "submitted" | "skipped" | "failed";
+/** Where an application you've sent stands. You choose this; the app only sets the first one. */
+export const STAGES = ["applied", "assessment", "interview", "offer", "accepted", "rejected", "withdrawn"] as const;
+export type Stage = (typeof STAGES)[number];
 export interface SavedAnswers { get(key: string): string[] | null; set(key: string, answer: string[]): void }
 export interface Application { state: ApplicationState; url: string; needs: Need[]; note: string }
 export interface UnreadJob { id: number; title: string; company: string; url: string }
@@ -110,6 +114,8 @@ export class Store {
     this.db.exec(SCHEMA);
     const have = new Set((this.db.prepare("PRAGMA table_info(jobs)").all() as Row[]).map((c) => c.name));
     for (const [name, type] of Object.entries(ADDED_COLUMNS)) if (!have.has(name)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);
+    const haveApplied = new Set((this.db.prepare("PRAGMA table_info(applications)").all() as Row[]).map((c) => c.name));
+    for (const [name, type] of Object.entries(ADDED_TO_APPLICATIONS)) if (!haveApplied.has(name)) this.db.exec(`ALTER TABLE applications ADD COLUMN ${name} ${type}`);
     // Lever only resends a list that changed, so its boards are read in full once to pick up the pay.
     if (!have.has("pay")) this.db.exec("DELETE FROM etags WHERE url LIKE 'https://api.lever.co/%'");
   }
@@ -184,7 +190,7 @@ export class Store {
   mergeDuplicates(): number {
     let merged = 0;
     const keep = new Map<string, number>();
-    for (const row of this.db.prepare("SELECT * FROM jobs ORDER BY (status <> 'new') DESC, id").all() as Row[]) {
+    for (const row of this.db.prepare("SELECT * FROM jobs ORDER BY (status = 'applied') DESC, (status <> 'new') DESC, id").all() as Row[]) {
       const id = row.id as number;
       const title = withoutPlace(row.title as string);
       const key = jobKey(row.company as string, title);
@@ -268,14 +274,20 @@ export class Store {
       set: (key, answer) => { this.db.prepare("INSERT OR REPLACE INTO answers (job_id, key, answer) VALUES (?, ?, ?)").run(jobId, key, JSON.stringify(answer)); },
     };
   }
-  markApplication(jobId: number, state: "submitted" | "skipped", now: number): void {
-    this.db.prepare("UPDATE applications SET state = ?, updated_at = ?, submitted_at = ? WHERE job_id = ?").run(state, now, state === "submitted" ? now : null, jobId);
-    this.setStatus(jobId, state === "submitted" ? "applied" : "hidden");
+  /** Records that you sent an application or skipped it. "ready" takes back a submission that didn't happen. */
+  markApplication(jobId: number, state: "submitted" | "skipped" | "ready", now: number): void {
+    this.db.prepare("UPDATE applications SET state = ?, updated_at = ?, submitted_at = ?, stage = NULL, stage_at = NULL WHERE job_id = ?").run(state, now, state === "submitted" ? now : null, jobId);
+    this.setStatus(jobId, state === "submitted" ? "applied" : state === "skipped" ? "hidden" : "new");
   }
-  applications(): (Application & { jobId: number; title: string; company: string; updatedAt: number; submittedAt: number | null })[] {
-    return (this.db.prepare("SELECT a.*, j.title, j.company FROM applications a JOIN jobs j ON j.id = a.job_id ORDER BY a.updated_at DESC").all() as Row[]).map((r) => ({
+  /** Saves how far a sent application has got. False if there is no such application. */
+  setStage(jobId: number, stage: Stage, now: number): boolean {
+    return this.db.prepare("UPDATE applications SET stage = ?, stage_at = ? WHERE job_id = ? AND state = 'submitted'").run(stage, now, jobId).changes > 0;
+  }
+  applications(): (Application & { jobId: number; title: string; company: string; updatedAt: number; submittedAt: number | null; stage: Stage; stageAt: number | null; papers: string[] })[] {
+    return (this.db.prepare("SELECT a.*, j.title, j.company, (SELECT json_group_array(d.kind) FROM documents d WHERE d.job_id = a.job_id) AS papers FROM applications a JOIN jobs j ON j.id = a.job_id ORDER BY a.updated_at DESC").all() as Row[]).map((r) => ({
       jobId: r.job_id as number, title: r.title as string, company: r.company as string, state: r.state as ApplicationState, url: r.url as string,
-      needs: JSON.parse(r.needs as string) as Need[], note: r.note as string, updatedAt: r.updated_at as number, submittedAt: r.submitted_at as number | null }));
+      needs: JSON.parse(r.needs as string) as Need[], note: r.note as string, updatedAt: r.updated_at as number, submittedAt: r.submitted_at as number | null,
+      stage: (r.stage ?? "applied") as Stage, stageAt: r.stage_at as number | null, papers: list(r.papers) }));
   }
 
   addBoards(boards: Board[]): void {
@@ -345,12 +357,13 @@ export class Store {
 
   setStatus(id: number, status: Status): boolean { return this.db.prepare("UPDATE jobs SET status = ? WHERE id = ?").run(status, id).changes > 0; }
 
-  counts(): Record<View, number> & { unread: number; unscored: number; boards: number; boardsRead: number } {
+  counts(): Record<View, number> & { applied: number; unread: number; unscored: number; boards: number; boardsRead: number } {
     const n = (sql: string) => (this.db.prepare(sql).get() as Row).n as number;
     const inView = (v: keyof typeof IN_VIEW) => n(`SELECT COUNT(*) AS n FROM jobs j WHERE ${IN_VIEW[v]}`);
     return {
       best: inView("best"), possible: inView("possible"), adjacent: inView("adjacent"),
       saved: n("SELECT COUNT(*) AS n FROM jobs WHERE status = 'saved'"),
+      applied: n("SELECT COUNT(*) AS n FROM applications WHERE state = 'submitted'"),
       filtered: n(`SELECT COUNT(*) AS n FROM jobs j WHERE (${VERDICT} = 'no' OR j.status = 'hidden') AND ${LIVE}`),
       unread: n(`SELECT COUNT(*) AS n ${UNREAD.replace(":now", String(Date.now()))}`),
       unscored: n(`SELECT COUNT(*) AS n FROM jobs j WHERE ${SCORABLE} AND j.fit_key IS NULL`),

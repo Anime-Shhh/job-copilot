@@ -1,5 +1,6 @@
 import { $, ago, api, el, number } from "./ui.js";
 import { applyToJob, showApply } from "./apply.js";
+import { showApplied } from "./applied.js";
 
 const PAGE = 50;
 const TYPES = { new_grad: "New grad", internship: "Internship", entry: "Level not stated" };
@@ -12,6 +13,8 @@ const EMPTY = {
   filtered: "Nothing has been filtered out.",
 };
 const TASKS = { check: "Checking…", read: "Reading…", score: "Scoring…" };
+/** Tabs with their own page. The rest are lists of jobs. */
+const PAGES = ["apply", "applied"];
 const state = { view: "best", jobs: [], total: 0, selected: null, request: 0, running: false };
 
 const places = (l, max) => (l.length ? l.slice(0, max).join("; ") + (l.length > max ? ` +${l.length - max} more` : "") : "Location not given");
@@ -160,7 +163,7 @@ async function tick() {
   clearTimeout(nextTick);
   try {
     const finished = await refresh();
-    if (state.view !== "apply" && (finished || state.running && state.jobs.length <= PAGE && $(".list").scrollTop < 40)) await loadJobs();
+    if (!PAGES.includes(state.view) && (finished || state.running && state.jobs.length <= PAGE && $(".list").scrollTop < 40)) await loadJobs();
   } catch {
     $("#last-check").textContent = "Can't reach the app. Is its window still open?";
   }
@@ -177,9 +180,11 @@ function showView(view) {
   state.view = view;
   for (const b of document.querySelectorAll("#tabs button")) b.dataset.view === view ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current");
   $("#apply").hidden = view !== "apply";
-  $("#filters").hidden = $("main").hidden = view === "apply";
+  $("#applied").hidden = view !== "applied";
+  $("#filters").hidden = $("main").hidden = PAGES.includes(view);
   showApply(view === "apply");
-  if (view === "apply") return;
+  showApplied(view === "applied");
+  if (PAGES.includes(view)) return;
   $("#only-yes").hidden = view !== "adjacent";
   if (view !== "adjacent") $("#only-yes input").checked = false;
   clearDetail();
@@ -196,5 +201,5 @@ for (const b of document.querySelectorAll("[data-task]")) {
   });
 }
 $("#stop").addEventListener("click", () => api("/api/stop", {}).catch(report));
-showView(location.hash === "#apply" ? "apply" : "best");
+showView(PAGES.find((p) => location.hash === `#${p}`) ?? "best");
 tick();

@@ -131,7 +131,10 @@ Open http://127.0.0.1:4310. Keep the terminal window open while you use it, and 
 5. For Workday jobs, save a password under **Workday account**, then press **Connect Gmail** and sign in once.
 6. Press **Start applying** to go through every job, best first. To do just one, open it and press **Apply to this one**.
 7. For each application, read **Needs you**, press **Show the form**, finish what's left, check the rest, and press Submit in Chrome.
-8. If a form has been closed, **Open and fill again** brings it back from your saved answers.
+8. Once the employer's page confirms it, the application moves to the **Applied** tab by itself. If it doesn't, press **I submitted it**.
+9. In **Applied**, set each one's status as you hear back: assessment, interview, offer, accepted, rejected or withdrawn. **Undo** moves one back if it wasn't really submitted.
+
+If a form has been closed, **Open and fill again** brings it back from your saved answers.
 
 **Check every form before you submit it.** Pay special attention to the uploaded files, pay, dates and yes or no questions.
 

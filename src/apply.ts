@@ -752,12 +752,12 @@ export function createApplier(o: ApplierOptions) {
       begin(false);
     },
     stop() { stopper.abort(); wanted.length = 0; makeRoom = false; },
-    state: () => ({ live, plan: o.plan, account: { email: loadResume(`${o.dataDir}/master-resume.json`).contact.email ?? "", password: password.saved, mailOpen }, details: loadDetails(detailsPath), applications: o.store.applications().map((a) => ({ ...a, open: tabs.has(a.jobId) })), remaining: o.store.jobsToApply(password.saved).length }),
+    state: () => ({ live, plan: o.plan, account: { email: loadResume(`${o.dataDir}/master-resume.json`).contact.email ?? "", password: password.saved, mailOpen }, details: loadDetails(detailsPath), applications: o.store.applications().map((a) => ({ ...a, open: tabs.has(a.jobId), pictured: existsSync(`${o.dataDir}/documents/${a.jobId}-form.png`) })), remaining: o.store.jobsToApply(password.saved).length }),
     saveDetails: (given: Record<string, unknown>) => saveDetails(detailsPath, given),
     /** A picture of the form as it was filled in. */
     picture: (jobId: number): Promise<Buffer | null> => readFile(`${o.dataDir}/documents/${jobId}-form.png`).catch(() => null),
     async show(jobId: number): Promise<boolean> { const p = tabs.get(jobId); if (p) await p.bringToFront(); return !!p; },
-    mark(jobId: number, state: "submitted" | "skipped"): void {
+    mark(jobId: number, state: "submitted" | "skipped" | "ready"): void {
       o.store.markApplication(jobId, state, Date.now());
       const p = tabs.get(jobId);
       tabs.delete(jobId);

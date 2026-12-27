@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
-import type { JobQuery, Status, Store, View } from "./db.ts";
+import { STAGES, type JobQuery, type Stage, type Status, type Store, type View } from "./db.ts";
 import type { Progress, TaskKind } from "./collect.ts";
 import type { DocumentKind, Documents } from "./documents.ts";
 import type { Applier } from "./apply.ts";
@@ -22,6 +22,7 @@ const FILES: Record<string, [file: string, type: string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/ui.js": ["ui.js", "text/javascript; charset=utf-8"],
   "/apply.js": ["apply.js", "text/javascript; charset=utf-8"],
+  "/applied.js": ["applied.js", "text/javascript; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
 };
@@ -112,11 +113,16 @@ async function handle(app: App, req: IncomingMessage, res: ServerResponse): Prom
     }
     if (url.pathname === "/api/apply/gmail") { const why = await app.applier.connectMail(); return why ? send(res, 409, { error: why }) : send(res, 200, { ok: true }); }
     if (url.pathname === "/api/apply/details") return send(res, 200, app.applier.saveDetails(((await readJson(req)) ?? {}) as Record<string, unknown>));
-    const application = /^\/api\/applications\/(\d+)\/(show|submitted|skipped)$/.exec(url.pathname);
+    const application = /^\/api\/applications\/(\d+)\/(show|submitted|skipped|undo|stage)$/.exec(url.pathname);
     if (application) {
       const jobId = Number(application[1]);
       if (application[2] === "show") return send(res, 200, { open: await app.applier.show(jobId) });
-      app.applier.mark(jobId, application[2] as "submitted" | "skipped");
+      if (application[2] === "stage") {
+        const stage = ((await readJson(req)) as { stage?: Stage } | null)?.stage;
+        if (!stage || !STAGES.includes(stage)) return send(res, 400, { error: "Unknown status" });
+        return app.store.setStage(jobId, stage, Date.now()) ? send(res, 200, { ok: true }) : send(res, 404, { error: "Not found" });
+      }
+      app.applier.mark(jobId, application[2] === "undo" ? "ready" : (application[2] as "submitted" | "skipped"));
       return send(res, 200, { ok: true });
     }
     const doc = /^\/api\/jobs\/(\d+)\/(resume|letter|letter-text)$/.exec(url.pathname);
