@@ -349,6 +349,9 @@ const AI_POLICY = /\bAI (?:polic(?:y|ies)|guidelines?|guidance|partnership|usage
 /** True when a question is about the employer's rules for using AI to apply. These employers want your own first draft. */
 export const asksOwnDraft = (f: Field): boolean => AI_POLICY.test(`${f.label}\n${f.help ?? ""}`);
 
+/** Asks whether you meet everything the posting requires. */
+const MEETS = /\b(?:meet|satisfy|possess|have)\b[^?]{0,60}\b(?:required|minimum|basic|all|listed)\b[^?]{0,40}\b(?:qualifications?|requirements?)\b/i;
+
 const SCHEMA = { type: "object", additionalProperties: false, required: ["answers"], properties: { answers: { type: "array", items: {
   type: "object", additionalProperties: false, required: ["id", "answer", "known"], properties: { id: { type: "string" }, answer: { type: "array", items: { type: "string" } }, known: { type: "boolean" } } } } } };
 
@@ -371,7 +374,7 @@ Use only the facts below. Set known to false and answer to [] whenever the facts
 There is one exception. When a question asks whether the student has any problem, violation, conflict, restriction or limit, and the facts don't mention one, answer that there is none. When it asks about willingness or flexibility (travel, hours, on-site work, checks), answer that the student is willing. Never use this exception for skills, experience, eligibility, clearance, AI use in this application, or personal characteristics.
 For questions with options, copy the matching option exactly (several only for "choose all" lists). Work eligibility and level questions must be answered truthfully even when that rules the student out.
 When a question asks which tools, methods or experience the student has, choose the options the facts show, even if the student has only some of them. Asked to list the ones they use, even "regularly", list those on the resume that fit.
-When a question asks whether the student meets the posting's minimum requirements, compare each one with the facts, counting the degree they will have by graduation. Say yes when the facts show them all, no when they clearly miss one, and set known to false when it is unclear.
+When a question asks whether the student meets the posting's required or minimum qualifications, compare the required ones with the facts and ignore the nice-to-haves. Count the degree they will have by graduation. Hands-on work in labs, student teams and projects counts as experience, unless the posting asks for years or professional work. "A or B" is met by either one. Say yes when the facts support them all. Otherwise set known to false: a no can end the application, so that is the student's call.
 For open questions, answer in 40 to 110 words from the resume, plainly and specifically, unless the question sets a length. When a question only applies if an earlier answer was different (such as "If yes, explain"), answer "N/A" if it is required, and otherwise set known to false. Check the answer to the question it comes right after: when it does apply, answer it properly.
 Questions marked "why" always get an answer, optional or not: 50 to 90 words on why this company and role, drawn from the cover letter and the posting. For a statement the student must agree to or certify, choose the agreeing option when the facts show it is true, and set known to false when they don't. How the student rates or describes their own habits is theirs to say, so set known to false. Which tools or languages they use is not a habit: list the ones on the resume.
 For years of experience, add up only the months of dated work on the resume, count a part year as less than a year, and never round up or count coursework. For years with one tool or skill, count only the dated entries that show it, and say zero or the lowest option when there are none.
@@ -396,7 +399,8 @@ ${x.letter}`;
     if (!a.known || !a.answer.length) { plans.set(f.id, { leave: "I don't know this one" }); continue; }
     if (f.options.length) {
       const picked = a.answer.map((w) => pickOption(f.options, [w])).filter((o) => o !== null);
-      plans.set(f.id, picked.some(wrongStatus) || !picked.length ? { leave: "No option clearly matches" } : { use: picked });
+      plans.set(f.id, picked.some(wrongStatus) || !picked.length ? { leave: "No option clearly matches" }
+        : MEETS.test(f.label) && /^no\b/i.test(picked[0]!) ? { leave: "I couldn't match every requirement to your resume. Read the list and answer this one yourself" } : { use: picked });
       continue;
     }
     const text = a.answer.join("\n\n");
