@@ -11,6 +11,8 @@ import { condense } from "./score.ts";
 export type Plan = { use: string[]; loose?: boolean; clear?: boolean } | { leave: string } | null;
 
 const norm = (s: string) => s.toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9+/.' ]+/g, " ").replace(/\s+/g, " ").trim();
+/** For comparing choices. Some lists put the field first, so "Engineering - Electrical" reads as "Electrical Engineering". */
+const plainly = (s: string) => norm(s.replace(/^\s*engineering\s*[-–—,:/(]\s*([^()]+?)\s*\)?\s*$/i, "$1 Engineering").replace(/&/g, " and "));
 /** Rutgers campuses and schools other than New Brunswick, which plain "Rutgers" would otherwise match. */
 export const wrongCampus = (option: string): boolean => /rutgers/i.test(option) && !/new brunswick/i.test(option) && /camden|newark|business|law|medical|health|nursing/i.test(option);
 const DECLINING = /declin|prefer not|(?:do not|don't) (?:wish|want)|not to (?:say|answer|disclose|identify|self)/i;
@@ -24,17 +26,17 @@ export function pickOption(all: string[], wanted: string[], loose = false): stri
   const options = all.filter((o) => !wrongCampus(o));
   for (const w of wanted) {
     if (DECLINING.test(w)) { const o = options.find((x) => DECLINING.test(x)); if (o) return o; continue; }
-    const n = norm(w);
+    const n = plainly(w);
     if (!n) continue;
-    const exact = options.find((o) => norm(o) === n);
+    const exact = options.find((o) => plainly(o) === n);
     if (exact) return exact;
     // "No, I was never a government employee" is a No, and "No preference" isn't.
     if (n === "yes" || n === "no") { const own = options.filter((o) => new RegExp(`^${n}\\s*[,.:;(–—-]`, "i").test(o)); if (own.length === 1 && !wrongStatus(own[0]!)) return own[0]!; }
     // "Aerospace Engineering" isn't what someone who studies engineering means.
     if (n === "engineering") continue;
-    const starts = options.filter((o) => norm(o).startsWith(`${n} `) || norm(o).startsWith(`${n},`)).sort((a, b) => a.length - b.length);
+    const starts = options.filter((o) => plainly(o).startsWith(`${n} `) || plainly(o).startsWith(`${n},`)).sort((a, b) => a.length - b.length);
     if (starts.length && (n.length > 3 || (loose && starts.length === 1))) return starts[0]!;
-    const has = options.filter((o) => ` ${norm(o)} `.includes(` ${n} `));
+    const has = options.filter((o) => ` ${plainly(o)} `.includes(` ${n} `));
     if (n.length > 3 && has.length === 1) return has[0]!;
   }
   return null;
@@ -154,7 +156,7 @@ export function asksOtherCountry(label: string): boolean {
   if (/\b(?:other than|besides|except|apart from)\b/i.test(label) || /\bU\.?S\.?(?:A\.?)?\b|United States/.test(label)) return false;
   return /\b(?:countries|country|nations?)\b.{0,30}\b(?:listed|below|following)\b|\b(?:listed|following|these)\b.{0,20}\b(?:countries|nations)\b|\b(?:another|any other|a second) country\b|\bdual (?:citizen|national)/i.test(label);
 }
-const MAJOR = ["Electrical and Computer Engineering", "Electrical Engineering", "Computer Engineering", "Engineering"];
+export const MAJOR = ["Electrical and Computer Engineering", "Electrical Engineering", "Computer Engineering", "Engineering"];
 const sexuality = /sexual orientation|transgender|lgbt/i;
 
 /**
@@ -250,6 +252,8 @@ export function ruleAnswer(f: Field, d: Details, r: MasterResume, sign = false, 
   }
   const trouble = asksTrouble(f, l);
   if (trouble) return d.record === "No" ? { use: ["No"] } : { leave: "Answer this one yourself, since you said there is something to explain" };
+  // Naming a relative who works there has its own answer, which has to agree.
+  if (asksConflict(f, l) && !(/relative|family|spouse/i.test(l) && d.relatives !== "No")) return !d.conflicts ? given("conflicts") : d.conflicts === "No" ? { use: ["No"] } : { leave: "Answer this one yourself, since you said you have a conflict of interest" };
   if ((f.options.length || f.kind === "combobox") && /background (?:check|investigation|screen)|drug (?:test|screen)/i.test(l) && /\b(?:willing|able|can you|agree|comfortable|submit|undergo|pass|take)\b/i.test(l) && !/object|refuse|fail/i.test(l)) return given("checks");
   if (!d.aiCoding && AI_CODING.test(l)) return given("aiCoding");
   if (/essential (?:job )?(?:functions|duties)/i.test(l)) return given("essential");
@@ -285,7 +289,7 @@ export function ruleAnswer(f: Field, d: Details, r: MasterResume, sign = false, 
   return null;
 }
 
-const TROUBLE = /\b(?:convicted|convictions?|felony|felonies|misdemeanors?|criminal (?:records?|history|charges?|offen[sc]es?)|crimes?|arrested|indicted|pending charges|on probation|parole|disciplined|expelled|academic (?:misconduct|dishonesty|discipline)|lawsuits?|litigation|debarred|sanctioned|bankruptcy)\b|(?<![-\w])disciplinary (?:action|proceeding|record|history|measure)|clearance\b.{0,60}\b(?:denied|revoked|suspended)|\b(?:denied|revoked|suspended)\b.{0,60}clearance|conflicts? of interest/i;
+const TROUBLE = /\b(?:convicted|convictions?|felony|felonies|misdemeanors?|criminal (?:records?|history|charges?|offen[sc]es?)|crimes?|arrested|indicted|pending charges|on probation|parole|disciplined|expelled|academic (?:misconduct|dishonesty|discipline)|lawsuits?|litigation|debarred|sanctioned|bankruptcy)\b|(?<![-\w])disciplinary (?:action|proceeding|record|history|measure)|clearance\b.{0,60}\b(?:denied|revoked|suspended)|\b(?:denied|revoked|suspended)\b.{0,60}clearance/i;
 const STOPS = /\bany(?:thing| (?:reasons?|circumstances?|conditions?|commitments?|obligations?))\b[^.?]{0,80}\b(?:prevent|not be able|unable|cannot|prohibit|interfere|preclude|keep you from)/i;
 /** True for a plain question about trouble in your past or anything standing in your way. Questions phrased the other way round go to Claude. */
 function asksTrouble(f: Field, l: string): boolean {
@@ -294,6 +298,23 @@ function asksTrouble(f: Field, l: string): boolean {
   // Many add "a yes will not disqualify you", so only the sentence that asks is looked at.
   const q = l.split(/(?<=[.?!])\s+|[()]/).find((s) => TROUBLE.test(s));
   return q !== undefined && /\b(?:have|has|had|are|were|do|did|is|was)\b/i.test(q) && !/\b(?:not|no|never|without|free (?:of|from)|willing|agree|consent|understand|authorize|experience|familiar|skills?|knowledge|(?<!of )interest(?:ed|s)?|work(?:ed|ing)? (?:on|with|in))\b|n't\b/i.test(q);
+}
+
+const CONFLICT = /\bconflict(?:s|\(s\))? of interests?\b|\binterests?\b[^.?]{0,30}\bconflicts?\b|\b(?:secondary|outside|external|dual) (?:employment|jobs?)\b|\bsecond job\b|\bmoonlight|\b(?:outside|external) business (?:interests?|activit|ventures?)|\b(?:financial|ownership|equity) (?:interests?|stakes?) in\b|\b(?:business|financial|personal) (?:relationships?|interests?|dealings?|ties)\b[^.?]{0,60}\b(?:competitors?|suppliers?|vendors?|customers?|clients?)\b/i;
+/** Outside roles are only a conflict when a company or a duty to disclose comes into it. A seat on a student club's board isn't one. */
+const ROLE = /\b(?:external|outside) (?:roles?|positions?|activit(?:y|ies)|interests?|engagements?|appointments?)\b|\bboard (?:member(?:ship)?s?|seats?|positions?)\b|\bboards? of (?:directors|advisors|trustees)\b|\bdirectorships?\b/i;
+const DISCLOSE = /\bdisclos|\bconflict/i;
+const COMPANY = /\bfor-?\s?profit\b|\bcompet(?:itor|ing)|\bcompan(?:y|ies)\b|\bcorporat/i;
+const NONPROFIT = /\bnon-?\s?profit|\bnot-for-profit|\bNGOs?\b|\bvolunteer|\bstudent|\bclubs?\b|\bcharit/i;
+/** A "No" to these would say something else: rules to follow, experience to describe, or questions phrased the other way round. */
+const NOT_CONFLICT = /\b(?:not|no|none|never|without|free (?:of|from)|willing|able|agree\w*|consent|comply|abide|adhere|understand\w*|acknowledge\w*|certif\w*|confirm\w*|read|review\w*|aware of (?:our|the|this)|give up|resign|sign|experience\w*|familiar\w*|knowledge|train(?:ed|ing)|comfortable|how|what|why|describe|tell us|example|a time)\b|n['’]t\b|\b(?:manag|handl|resolv|identif|avoid|prevent|report)\w* (?:\w+ ){0,3}conflicts?\b|\b(?:will|would|have|did) you (?:\w+ )?disclos/i;
+/** True for a plain question about a conflict of interest. Anything phrased another way goes to Claude, with your answer as a fact. */
+export function asksConflict(f: Field, l: string): boolean {
+  if (f.kind === "file" || f.kind === "date") return false;
+  const about = (s: string): boolean => CONFLICT.test(s) || (ROLE.test(s) && (DISCLOSE.test(s) || (COMPANY.test(s) && !NONPROFIT.test(s))));
+  // Employers explain first and ask after, and an introduction about conflicts can come before any question. So only what is asked counts.
+  const asked = l.replace(/\b(?:e\.g|i\.e|etc|inc)\./gi, "").split(/(?<=[.?!])\s+/).filter((s) => !/^\W*if\b/i.test(s) && /\?|\b(?:do|does|are|is|have|has|did|will|would) (?:you|your|there|any)\b|\bwhether you\b/i.test(s));
+  return asked.length > 0 && asked.every((s) => !NOT_CONFLICT.test(s) && (about(s) || (about(l) && /\b(?:any such|such an?|the above|any of these)\b/i.test(s))));
 }
 
 const BOUND = /non-?\s?compet|non-?\s?solicit|non-?\s?disclosure|\bNDAs?\b|restrictive covenant|(?:contractual|employment|legal) (?:restriction|obligation|limitation|agreement)|(?:restrict|prevent|prohibit|limit)\w*[^.?]{0,60}(?:work|employ|accept|perform|join)/i;

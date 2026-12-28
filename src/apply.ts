@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { chromium, type BrowserContext, type Frame, type Locator, type Page } from "playwright-core";
 import { asksPay, payAnswer, withPay } from "./pay.ts";
 import { addEntries, backToQuestions, closeLists, emptyUpload, entryAnswer, fillWidget, isSkills, isWorkday, OPTION, relevantSkills, READ_WORKDAY, readRules, saveAndContinue, settle, stepNow, stepOf, workdayAllows, workdayApplyUrl, type Step } from "./workday.ts";
-import { askAnswers, asksApplied, asksNoAi, markFollowUps, asksOwnDraft, asksWhy, isAgreement, isPersonal, pickOption, refuses, ruleAnswer, saysMore, wrongStatus, type Plan } from "./answers.ts";
+import { askAnswers, asksApplied, asksNoAi, markFollowUps, asksOwnDraft, asksWhy, isAgreement, isPersonal, pickOption, refuses, ruleAnswer, saysMore, wrongStatus, type Plan, MAJOR } from "./answers.ts";
 import { startAnswer, startDate, enrolledIn, home, loadDetails, saveDetails, type Details } from "./applicant.ts";
 import { openForSignIn, openReset, openVerification, SavedPassword, signIn } from "./account.ts";
 import { fileKind, hideContact, holdsBoth, mayMatch, textAround, unclear, workOut, type Clue, type Stuck } from "./backup.ts";
@@ -135,14 +135,23 @@ export function createApplier(o: ApplierOptions) {
     const [town = "", state = ""] = isPlace ? (use[0] ?? "").toLowerCase().split(",").map((s) => s.trim()) : [];
     // Some place lists only find the town by itself, so then the state has to match too.
     const samePlace = (x: string, search: string) => x.toLowerCase().startsWith(town) && (search.toLowerCase() !== town || (state !== "" && ` ${x.toLowerCase().replace(/[^a-z]+/g, " ")} `.includes(` ${state} `)));
-    for (const search of [...(isPlace ? [...use, use[0]!.split(",")[0]!.trim()] : []), "", ...(isPlace ? [] : use)]) {
-      // A cookie banner can lie on top of either one.
-      await box.click({ timeout: 2500 }).catch(() => box.focus());
+    // Lists of majors can be too long to show at once. "Engineering" brings up the right part, and plain "Engineering" is only taken when no closer one turns up.
+    const isMajor = use[0] === MAJOR[0];
+    const closer = use.filter((u) => u !== "Engineering");
+    const searches: [string, string[]][] = isMajor ? [["Engineering", closer], ["Electrical", closer], ["Engineering", use], ["", use]]
+      : (isPlace ? [...use, use[0]!.split(",")[0]!.trim(), ""] : ["", ...use]).map((s) => [s, use]);
+    let covered = false;
+    for (const [search, wanted] of searches) {
+      // A cookie banner can lie on top of either one, and it stays there for the next search.
+      if (!covered) await box.click({ timeout: 2500 }).catch(() => { covered = true; });
+      if (covered) await box.focus();
       // Typed key by key: some search boxes ignore text that appears all at once.
       await box.fill("");
       if (search) await box.pressSequentially(search, { delay: 20 });
-      const list = await options(frame, search ? 3500 : 900);
-      const o = pickOption(list, use, loose) ?? (isPlace && search ? list.find((x) => samePlace(x, search)) ?? null : null);
+      let list = await options(frame, !search ? 900 : isMajor && search === "Electrical" ? 1200 : 3500);
+      // The list from before the search can stay up while the results load.
+      for (let t = 0; isMajor && list.length && !pickOption(list, wanted, loose) && t < 900; t += 150) { await sleep(150); list = await options(frame, 0); }
+      const o = pickOption(list, wanted, loose) ?? (isPlace && search ? list.find((x) => samePlace(x, search)) ?? null : null);
       if (o && wrongStatus(o)) break;
       if (o) {
         // Results can still be arriving, so make sure this is the same option before clicking it.
