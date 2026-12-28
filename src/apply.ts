@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium, type BrowserContext, type Frame, type Locator, type Page } from "playwright-core";
 import { asksPay, payAnswer, withPay } from "./pay.ts";
-import { addEntries, backToQuestions, closeLists, emptyUpload, entryAnswer, fillWidget, isSkills, isWorkday, OPTION, relevantSkills, READ_WORKDAY, readRules, saveAndContinue, settle, stepNow, stepOf, workdayAllows, workdayApplyUrl, type Step } from "./workday.ts";
+import { addEntries, backToQuestions, closeLists, emptyUpload, entryAnswer, fillWidget, isSkills, isWorkday, OPTION, positions, relevantSkills, READ_WORKDAY, readRules, saveAndContinue, settle, stepNow, stepOf, workdayAllows, workdayApplyUrl, type Step } from "./workday.ts";
 import { askAnswers, asksApplied, asksNoAi, markFollowUps, asksOwnDraft, asksWhy, isAgreement, isPersonal, pickOption, refuses, ruleAnswer, saysMore, wrongStatus, type Plan, MAJOR } from "./answers.ts";
 import { startAnswer, startDate, enrolledIn, home, loadDetails, saveDetails, type Details } from "./applicant.ts";
 import { openForSignIn, openReset, openVerification, SavedPassword, signIn } from "./account.ts";
@@ -171,6 +171,19 @@ export function createApplier(o: ApplierOptions) {
   const tick = async (at: Locator): Promise<boolean> => {
     if (!(await at.isChecked())) await press(at);
     return at.isChecked();
+  };
+
+  /** Greenhouse starts with boxes for one job. This adds more until every position on the resume has its own. */
+  const addJobs = async (frame: Frame, count: number): Promise<void> => {
+    const jobs = frame.locator(".employment--container");
+    const entries = jobs.locator('input[id^="company-name-"]');
+    const add = jobs.getByRole("button", { name: /^add another$/i });
+    for (let have = await entries.count(); have > 0 && have < count; have++) {
+      if (!(await add.count())) return;
+      await press(add.last());
+      for (let t = 0; t < 3000 && (await entries.count()) <= have; t += 100) await sleep(100);
+      if ((await entries.count()) <= have) return;
+    }
   };
 
   /** Clears every box in a question, including ones the site ticked for you. */
@@ -389,6 +402,7 @@ export function createApplier(o: ApplierOptions) {
       if (!fileKind(f.label)) guessed.push(`${name(f)} (${pdf.name})`);
       await sleep(kind === "resume" ? 2500 : 800);
     }
+    if (!workday) await addJobs(frame, positions(loadResume(`${o.dataDir}/master-resume.json`)).length);
     // Answering one question can reveal another, so the form is read again until nothing new shows up.
     for (let pass = 0; pass < 3; pass++) {
       const key = (f: Field) => `${f.kind}|${f.label}|${f.options.join()}`;

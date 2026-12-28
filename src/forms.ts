@@ -32,8 +32,9 @@ export const READ_FORM = `(() => {
   const label = (e) => clean(forLabel(e)?.innerText) || byIds(e.getAttribute("aria-labelledby")) || heading(e) || clean(e.closest("label")?.innerText) || clean(e.getAttribute("aria-label")) || clean(e.placeholder) || clean(e.name);
   const help = (e) => { const w = wrap(e); const ids = (e.getAttribute("aria-describedby") || "").split(" ").filter((i) => /description|help/i.test(i)).join(" "); return (byIds(ids) || clean(w?.querySelector('[class*="description"]')?.innerText)).slice(0, 800); };
   const must = (e, l) => e.required || e.getAttribute("aria-required") === "true" || /[*✱]/.test(l) || /_required/.test(wrap(e)?.innerHTML.slice(0, 1500) || "");
+  const job = (e) => { const i = e.closest(".employment--container") && /-(\\d+)(?:_\\d+)?$/.exec(e.id); return i ? { section: "Work Experience " + (Number(i[1]) + 1) } : {}; };
   const out = []; let n = 0; const seen = new Set();
-  const add = (els, f) => { const id = "jc" + n++; const h = help(els[0]); els.forEach((e) => e.setAttribute("data-jc", id)); out.push({ id, options: [], value: "", ...f, label: f.label.slice(0, 600), ...(h && h !== f.label ? { help: h } : {}) }); };
+  const add = (els, f) => { const id = "jc" + n++; const h = help(els[0]); els.forEach((e) => e.setAttribute("data-jc", id)); out.push({ id, options: [], value: "", ...f, ...job(els[0]), label: f.label.slice(0, 600), ...(h && h !== f.label ? { help: h } : {}) }); };
   document.querySelectorAll("[data-jc]").forEach((e) => e.removeAttribute("data-jc"));
   for (const e of document.querySelectorAll("input, textarea, select, button")) {
     if (seen.has(e) || e.disabled) continue;

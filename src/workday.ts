@@ -57,7 +57,12 @@ export async function stepOf(page: Page, waitMs = 25_000): Promise<Step> {
   let last: Step = { kind: "loading", name: "", number: 0 };
   for (let t = 0; t < waitMs; t += 300) {
     last = await stepNow(page).catch(() => last);
-    if (last.kind !== "loading") { await sleep(700); return stepNow(page).catch(() => last); }
+    if (last.kind !== "loading") {
+      await sleep(700);
+      last = await stepNow(page).catch(() => last);
+      // A page can show for a moment and then go back to grey boxes while its questions load. That isn't a failed page, so the wait goes on.
+      if (last.kind !== "loading") return last;
+    }
     // Some employers show the choice of how to apply again after signing in.
     const manual = page.locator('a[data-automation-id="applyManually"]:visible');
     if (await manual.count().catch(() => 0)) await manual.first().click().catch(() => {});
@@ -301,7 +306,7 @@ export function datesOf(dates: string): { from: string | null; to: string | null
 }
 
 /** The research positions on the resume. Clubs and projects stay on the resume itself, since they aren't jobs. */
-const positions = (r: MasterResume) => r.experience.filter((e) => !e.heading);
+export const positions = (r: MasterResume) => r.experience.filter((e) => !e.heading);
 
 /** Takes the file out of an upload box, so the right one can go in. */
 export async function emptyUpload(frame: Frame, f: Field): Promise<boolean> {
@@ -346,6 +351,15 @@ export function entryAnswer(f: Field, r: MasterResume, d: Details, bullets: (i: 
     if (/title/i.test(l)) return { use: [e.role] };
     if (/company|employer|organi[sz]ation/i.test(l)) return { use: [e.organization] };
     if (/currently/i.test(l)) return { use: to ? [] : f.options.slice(0, 1) };
+    if (/^current (?:role|position|job)/i.test(l)) return to ? { use: [], clear: true } : { use: f.options.slice(0, 1) };
+    // Greenhouse has separate boxes for the month and the year.
+    const part = /^(start|end)\b.*\b(month|year)$/i.exec(l);
+    if (part) {
+      const [year, month] = ((/^start/i.test(part[1]!) ? from : to) ?? "").split("-");
+      if (/year/i.test(part[2]!)) return year ? { use: [year] } : skip;
+      const name = month ? new Date(Date.UTC(2000, Number(month) - 1, 1)).toLocaleString("en-US", { month: "long", timeZone: "UTC" }) : "";
+      return name ? { use: [name, name.slice(0, 3), month!] } : skip;
+    }
     if (/^(?:from|start)/i.test(l)) return from ? { use: [from] } : skip;
     if (/^(?:to|end)\b/i.test(l)) return to ? { use: [to] } : { use: [] };
     if (f.required && /^(?:job |work )?(?:location|city)\b/i.test(l)) { const at = campus(r, e.organization); return at ? { use: [/^city$/i.test(l) ? at.split(",")[0]! : at] } : skip; }
