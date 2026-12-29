@@ -104,13 +104,14 @@ async function handle(app: App, req: IncomingMessage, res: ServerResponse): Prom
       return send(res, 202, { stopping: true });
     }
     if (url.pathname === "/api/apply/start") {
-      const { jobId, jobIds } = ((await readJson(req)) ?? {}) as { jobId?: unknown; jobIds?: unknown };
+      const { jobId, jobIds, count } = ((await readJson(req)) ?? {}) as { jobId?: unknown; jobIds?: unknown; count?: unknown };
       if (Array.isArray(jobIds)) {
         if (!jobIds.length || !jobIds.every((n) => Number.isInteger(n))) return send(res, 400, { error: "List the jobs by number" });
         app.applier.startList(jobIds as number[]);
         return send(res, 202, { started: true });
       }
-      return app.applier.start(typeof jobId === "number" ? jobId : undefined) ? send(res, 202, { started: true }) : send(res, 409, { error: "Already going through your postings" });
+      if (count != null && !(Number.isInteger(count) && (count as number) > 0)) return send(res, 400, { error: "Set how many to do as a whole number, or leave it blank for all of them" });
+      return app.applier.start(typeof jobId === "number" ? jobId : undefined, (count as number | undefined) ?? null) ? send(res, 202, { started: true }) : send(res, 409, { error: "Already going through your postings" });
     }
     if (url.pathname === "/api/apply/stop") { app.applier.stop(); return send(res, 202, { stopping: true }); }
     if (url.pathname === "/api/apply/password") {

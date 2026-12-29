@@ -22,7 +22,9 @@ const fail = (err) => { $("#apply-note").textContent = err.message; };
 
 /** Starts one job and opens the popup that shows it being written and filled in. */
 export async function applyToJob(job) { await api("/api/apply/start", { jobId: job.jobId }); openWatch(job); }
-const startAll = async () => { await api("/api/apply/start", {}); openWatch(); };
+/** How many applications each press of Start applying or Continue does. Null is all of them. */
+const howMany = () => { const n = Math.floor(Number(localStorage.getItem("how-many"))); return n > 0 ? n : null; };
+const startAll = async () => { await api("/api/apply/start", { count: howMany() }); openWatch(); };
 
 /** Whether you asked to be told when a batch is done, and the browser allows it. */
 const telling = () => "Notification" in window && Notification.permission === "granted" && localStorage.getItem("tell-when-done") === "on";
@@ -67,6 +69,22 @@ function tellSwitch() {
   return el("label", { className: "toggle" }, box, "Tell me when the whole batch is filled in", said);
 }
 
+/** The setting for how many to do at a time. It's saved as you type. */
+function howManyBox() {
+  const box = el("input", { type: "number", min: 1, step: 1, placeholder: "All", value: howMany() ?? "", oninput: () => {
+    const n = Math.floor(Number(box.value));
+    if (n > 0) localStorage.setItem("how-many", String(n)); else localStorage.removeItem("how-many");
+    startLabel();
+  } });
+  return el("label", { className: "toggle how-many" }, "Applications to do each time", box, el("span", { className: "muted", textContent: "Leave blank for all of them" }));
+}
+let started = false;
+/** The button says how many it will do. */
+function startLabel() {
+  const n = howMany();
+  $("#apply-start").textContent = `${started ? "Continue" : "Start applying"}${n ? ` (${number(n)})` : ""}`;
+}
+
 export function showApply(on) {
   visible = on;
   clearTimeout(timer);
@@ -99,7 +117,7 @@ function build(s) {
       el("details", { open: !s.details.city }, el("summary", { textContent: "Your details" }), form),
       el("details", { open: !s.account.password }, el("summary", { textContent: "Workday account" }), account)),
     el("div", { className: "queue" },
-      el("div", { className: "now" }, el("div", {}, el("h2", { id: "apply-job" }), el("p", { id: "apply-step", role: "status" }), el("p", { id: "apply-note", className: "error" }), el("p", { id: "apply-plan", className: "muted" }), tellSwitch()),
+      el("div", { className: "now" }, el("div", {}, el("h2", { id: "apply-job" }), el("p", { id: "apply-step", role: "status" }), el("p", { id: "apply-note", className: "error" }), el("p", { id: "apply-plan", className: "muted" }), howManyBox(), tellSwitch()),
         el("button", { id: "apply-start", type: "button", className: "primary", onclick: () => startAll().then(tick, fail) }), el("button", { id: "apply-watch", type: "button", textContent: "Watch", onclick: () => { openWatch(); void tick(); } }), el("button", { id: "apply-stop", type: "button", textContent: "Stop", onclick: () => api("/api/apply/stop", {}).then(tick, fail) })),
       el("div", { id: "applications" })));
   built = true;
@@ -135,11 +153,12 @@ async function tick() {
     $("#apply-job").textContent = live.job ? `${live.job.title} · ${live.job.company}` : "Go through every posting";
     $("#apply-step").textContent = live.step ? stepText(live) : "For each one, best first: write a resume and cover letter, then fill in the form in Chrome. You press Submit, and it moves to the Applied tab.";
     $("#apply-note").textContent = live.note;
-    $("#apply-plan").textContent = `Claude plan used: ${percent(s.plan.fiveHour)} of the 5-hour limit, ${percent(s.plan.week)} of the week · ${number(s.remaining)} postings to go`;
+    $("#apply-plan").textContent = `Claude plan used: ${percent(s.plan.fiveHour)} of the 5-hour limit, ${percent(s.plan.week)} of the week · ${number(s.remaining)} postings to go${live.batch ? ` · ${number(live.batch.done)} of ${number(live.batch.of)} done in this batch` : ""}`;
     $("#apply-start").hidden = busy;
     $("#apply-stop").hidden = $("#apply-watch").hidden = !busy;
     updateWatch(s);
-    $("#apply-start").textContent = live.job ? "Continue" : "Start applying";
+    started = !!live.job;
+    startLabel();
     const list = [...on].sort().join() + JSON.stringify(s.applications);
     if (list !== lastList) {
       lastList = list;

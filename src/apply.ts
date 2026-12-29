@@ -27,8 +27,10 @@ export interface Live {
   resume: { heading: string; lines: string[] }[]; letter: string[];
   fields: { label: string; answer: string; yours: boolean }[];
   prepared: number;
+  /** How far along the batch is, when you've set how many to do. */
+  batch: { done: number; of: number } | null;
 }
-const idle = (): Live => ({ running: false, step: "", note: "", waitingUntil: null, job: null, resume: [], letter: [], fields: [], prepared: 0 });
+const idle = (): Live => ({ running: false, step: "", note: "", waitingUntil: null, job: null, resume: [], letter: [], fields: [], prepared: 0, batch: null });
 
 /** The address of the application form itself, for the three services whose forms the app knows. */
 export function formUrl(url: string): string {
@@ -85,6 +87,9 @@ export function createApplier(o: ApplierOptions) {
   const wanted: number[] = [];
   /** Off when you asked for one job, so it doesn't carry on to the rest. */
   let all = false;
+  /** The jobs picked for this batch that aren't done yet. One you asked for by itself doesn't count toward it. */
+  const picked = new Set<number>();
+  const batchDone = (): boolean => live.batch !== null && live.batch.done >= live.batch.of;
   /** On while going through a list of jobs. Filled forms are then closed to make room, since opening one again refills it from the saved answers. */
   let makeRoom = false;
 
@@ -564,7 +569,7 @@ export function createApplier(o: ApplierOptions) {
    * opened first because it can ask for no AI, and then nothing is written. Workday forms are behind a sign-in, so those wait their turn.
    */
   const getAhead = (current: ApplyJob): void => {
-    const job = wanted[0] !== undefined ? o.store.applyJob(wanted[0]) : all ? bestLeft(current) : null;
+    const job = wanted[0] !== undefined ? o.store.applyJob(wanted[0]) : all && !(live.batch && live.batch.done + picked.size >= live.batch.of) ? bestLeft(current) : null;
     if (ahead && ahead.id !== job?.id) dropAhead();
     const room = makeRoom || tabs.size + (tabs.has(current.id) ? 1 : 2) <= o.prefs().apply.maxOpenForms;
     if (ahead || !job || job.id === current.id || isWorkday(job.url) || !room || freemem() < LOW_MEMORY || !context || stopper.signal.aborted) return;
@@ -789,6 +794,7 @@ export function createApplier(o: ApplierOptions) {
     const failures = { inARow: 0 };
     while (!stopper.signal.aborted) {
       if (!wanted.length && !all) break;
+      if (!wanted.length && batchDone()) { live.step = `Done: ${live.batch!.of === 1 ? "1 application is" : `${live.batch!.of} applications are`} ready for you`; break; }
       const max = o.prefs().apply.maxOpenForms;
       // Refilling a form that is already open replaces it, so it doesn't need a free place.
       const full = tabs.size >= max || (makeRoom && tabs.size > 3 && freemem() < LOW_MEMORY);
@@ -802,9 +808,12 @@ export function createApplier(o: ApplierOptions) {
       const job = id ? o.store.applyJob(id) : bestLeft();
       if (!job) { live.step = id ? "That job's form isn't one I can fill yet" : "Done: every posting I can fill has been prepared"; if (id) continue; break; }
       began = Date.now();
+      if (!id) picked.add(job.id);
       try {
         await (isWorkday(job.url) ? prepareWorkday(job) : prepare(job));
         failures.inARow = 0;
+        // One that couldn't be prepared, such as a closed posting, doesn't use up a place in the batch.
+        if (picked.delete(job.id) && live.batch && o.store.applications().find((a) => a.jobId === job.id)?.state !== "failed") live.batch.done++;
       } catch (err) {
         if (stopper.signal.aborted) break;
         if (err instanceof ClaudeUnavailable && err.until) {
@@ -814,6 +823,7 @@ export function createApplier(o: ApplierOptions) {
           Object.assign(live, { note: "", waitingUntil: null });
           continue;
         }
+        picked.delete(job.id);
         if (err instanceof ClaudeUnavailable) throw err;
         o.store.saveApplication(job.id, { state: "failed", url: formUrl(job.url), needs: [], note: err instanceof Error ? err.message.split("\n")[0]!.slice(0, 200) : String(err) }, Date.now());
         if (++failures.inARow >= 4) throw new Error("Four applications in a row failed, so I stopped. The last reason is in the list below.");
@@ -822,11 +832,13 @@ export function createApplier(o: ApplierOptions) {
   };
 
   /** Gets going, or lets the work already under way pick up what was added. */
-  const begin = (everything: boolean): void => {
-    if (live.running) { all ||= everything; return; }
+  const begin = (everything: boolean, count: number | null = null): void => {
+    const batch = everything && count ? { done: 0, of: count } : null;
+    if (live.running) { if (everything && !all) { all = true; live.batch = batch; } return; }
     all = everything;
+    picked.clear();
     stopper = new AbortController();
-    Object.assign(live, idle(), { running: true, step: "Starting" });
+    Object.assign(live, idle(), { running: true, step: "Starting", batch });
     void run().then(() => { if (stopper.signal.aborted) live.step = "Stopped"; }).catch((err: unknown) => { live.step = "Stopped"; live.note = err instanceof Error ? err.message : String(err); }).finally(() => { dropAhead(); live.running = false; live.waitingUntil = null; });
   };
 
@@ -847,11 +859,11 @@ export function createApplier(o: ApplierOptions) {
       try { openForSignIn(resolve(`${o.dataDir}/browser-profile`), () => { mailOpen = false; }); } catch (err) { mailOpen = false; return (err as Error).message; }
       return null;
     },
-    /** Starts going through the postings, or adds one job to the front of the line. */
-    start(jobId?: number): boolean {
+    /** Starts going through the postings, as many as `count` or all of them, or adds one job to the front of the line. */
+    start(jobId?: number, count: number | null = null): boolean {
       if (jobId) wanted.push(jobId);
       else if (live.running && all) return false;
-      begin(jobId === undefined);
+      begin(jobId === undefined, count);
       return true;
     },
     /** Goes through these jobs in order, closing filled forms when there are too many open. */
