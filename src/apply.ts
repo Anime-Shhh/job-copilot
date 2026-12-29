@@ -12,7 +12,7 @@ import { openForSignIn, openReset, openVerification, SavedPassword, signIn } fro
 import { fileKind, hideContact, holdsBoth, mayMatch, textAround, unclear, workOut, type Clue, type Stuck } from "./backup.ts";
 import { ClaudeUnavailable, partialTexts, type AskClaude, type PlanUsage } from "./claude.ts";
 import type { ApplyJob, Need, Store } from "./db.ts";
-import { fullHeading, sources, type Documents } from "./documents.ts";
+import { fullHeading, sources, type DocumentKind, type Documents } from "./documents.ts";
 import { READ_FORM, type Field } from "./forms.ts";
 import { interpretPage } from "./pages.ts";
 import type { Preferences } from "./preferences.ts";
@@ -63,6 +63,9 @@ const LOW_MEMORY = 2 * 1024 ** 3;
 /** A choice in an open list. Lever's list of places isn't marked as one. */
 const CHOICE = `${OPTION}, .dropdown-location:visible`;
 
+/** An application form that has been opened and looked over, but not filled in. */
+interface Opened { page: Page; url: string; status: number; frame: Frame | null; /** The employer wants your own first draft. */ own: boolean; /** What the employer says about not using AI. */ noAi: string | null }
+
 export interface ApplierOptions {
   store: Store; documents: Documents; ask: AskClaude; plan: PlanUsage; dataDir: string; prefs: () => Preferences;
   /** Where to look for a transcript you've saved. */
@@ -85,6 +88,10 @@ export function createApplier(o: ApplierOptions) {
   /** On while going through a list of jobs. Filled forms are then closed to make room, since opening one again refills it from the saved answers. */
   let makeRoom = false;
 
+  /** The next job, opened behind the one being filled in so its resume and letter can be written in the meantime. */
+  let ahead: { id: number; opened: Promise<Opened> } | null = null;
+  const dropAhead = (): void => { void ahead?.opened.then(({ page }) => page.close()).catch(() => {}); ahead = null; };
+
   const password = new SavedPassword(`${o.dataDir}/workday-password.txt`);
   /** While you're signing in to Gmail in the app's Chrome, nothing else can use it. */
   let mailOpen = false;
@@ -100,8 +107,21 @@ export function createApplier(o: ApplierOptions) {
     context = await (o.launch?.() ?? chromium.launchPersistentContext(`${o.dataDir}/browser-profile`, { channel: "chrome", headless: false, viewport: null, chromiumSandbox: true, args: ["--window-size=1100,900"] }));
     if (!o.launch) await besideTheApp(context).catch(() => {});
     if (!o.launch) context.setDefaultTimeout(8000);
-    context.on("close", () => { context = null; tabs.clear(); if (live.running) { live.note = "The Chrome window was closed, so I stopped."; stopper.abort(); } });
+    context.on("close", () => { context = null; ahead = null; tabs.clear(); if (live.running) { live.note = "The Chrome window was closed, so I stopped."; stopper.abort(); } });
     return context;
+  };
+
+  /** Opens a tab behind the one that's showing, so what you're doing in Chrome isn't interrupted. */
+  const tabBehind = async (c: BrowserContext): Promise<Page> => {
+    const showing = c.pages()[0];
+    if (!showing) return c.newPage();
+    const cdp = await c.newCDPSession(showing);
+    try {
+      const { targetInfo } = await cdp.send("Target.getTargetInfo");
+      const url = `about:blank#${Date.now()}`;
+      const [page] = await Promise.all([c.waitForEvent("page", { predicate: (x) => x.url() === url, timeout: 8000 }), cdp.send("Target.createTarget", { url, background: true, browserContextId: targetInfo.browserContextId })]);
+      return page;
+    } finally { await cdp.detach().catch(() => {}); }
   };
 
   /** Puts the form window on the right half of the screen, so the app can be watched on the left. */
@@ -230,25 +250,41 @@ export function createApplier(o: ApplierOptions) {
     if (d.letter) live.letter = d.letter.data.text.split("\n\n");
   };
 
+  /**
+   * Writes the resume and the letter side by side, since neither needs the other. The next job's are written while
+   * another is on screen, so nothing is shown until its own turn comes.
+   */
   const writeDocuments = async (job: ApplyJob, own: boolean) => {
-    if (!o.documents.get(job.id).resume) {
-      live.step = "Writing your resume";
-      const names = new Map(sources(loadResume(`${o.dataDir}/master-resume.json`)).map((s) => [s.id, fullHeading(s)]));
-      await o.documents.make(job.id, "resume", "", (json) => {
+    const onScreen = () => live.job?.id === job.id;
+    const have = o.documents.get(job.id);
+    const left = new Set<DocumentKind>();
+    if (!have.resume) left.add("resume");
+    if (!own && !have.letter) left.add("letter");
+    const say = () => {
+      if (!onScreen()) return;
+      showDocuments(job.id);
+      if (left.size) live.step = `Writing your ${left.size > 1 ? "resume and cover letter" : left.has("resume") ? "resume" : "cover letter"}`;
+    };
+    say();
+    const names = new Map(sources(loadResume(`${o.dataDir}/master-resume.json`)).map((s) => [s.id, fullHeading(s)]));
+    const showWriting: Record<DocumentKind, (json: string) => void> = {
+      resume: (json) => {
         const groups = new Map<string, string[]>();
         for (const { id, text } of partialTexts(json)) {
           const heading = names.get(id?.split(".")[0] ?? "") ?? "";
           groups.set(heading, [...(groups.get(heading) ?? []), text]);
         }
         live.resume = [...groups].map(([heading, lines]) => ({ heading, lines }));
-      });
-      showDocuments(job.id);
-    }
-    if (!own && !o.documents.get(job.id).letter) {
-      live.step = "Writing your cover letter";
-      await o.documents.make(job.id, "letter", "", (json) => { live.letter = partialTexts(json).map((t) => t.text); });
-    }
-    showDocuments(job.id);
+      },
+      letter: (json) => { live.letter = partialTexts(json).map((t) => t.text); },
+    };
+    const done = await Promise.allSettled([...left].map(async (kind) => {
+      await o.documents.make(job.id, kind, "", (json) => { if (onScreen()) showWriting[kind](json); });
+      left.delete(kind);
+      say();
+    }));
+    const failed = done.flatMap((d) => (d.status === "rejected" ? [d.reason as unknown] : []));
+    if (failed.length) throw failed.find((e) => e instanceof ClaudeUnavailable) ?? failed[0];
   };
 
   /** The tailored bullets for one research position, in the order the resume lists them. */
@@ -498,28 +534,72 @@ export function createApplier(o: ApplierOptions) {
     return { needs, agreed, guessed };
   };
 
-  const prepare = async (job: ApplyJob): Promise<void> => {
-    Object.assign(live, { job: { id: job.id, title: job.title, company: job.company }, step: "Opening the application", resume: [], letter: [], fields: [] });
-    tabs.get(job.id)?.close().catch(() => {});
-    const page = await (await browser()).newPage();
+  /** Opens a job's form and reads it over, without filling anything in. */
+  const openForm = async (job: ApplyJob, page: Page): Promise<Opened> => {
     try {
       const url = formUrl(job.url);
       const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
-      const frame = (res?.status() ?? 0) < 400 ? await findForm(page) : null;
+      const status = res?.status() ?? 0;
+      const frame = status < 400 ? await findForm(page) : null;
+      if (!frame) return { page, url, status, frame, own: false, noAi: null };
+      const first = await read(frame);
+      const labels = first.map((f) => `${f.label}\n${f.help ?? ""}\n${f.options.join("\n")}`).join("\n");
+      await frame.evaluate(HOLD);
+      return { page, url, status, frame, own: first.some(asksOwnDraft), noAi: asksNoAi(`${job.description}\n${labels}`) };
+    } catch (err) {
+      await page.close().catch(() => {});
+      throw err;
+    }
+  };
+
+  const sameJob = (j: { company: string; title: string }): string => `${companyKey(j.company)}|${titleKey(j.title)}`;
+  /** The best posting that hasn't been prepared yet, leaving out the one being worked on. */
+  const bestLeft = (current?: ApplyJob): ApplyJob | null => {
+    const done = new Set([...o.store.applications(), ...(current ? [current] : [])].map(sameJob));
+    return o.store.jobsToApply(password.saved).find((j) => !done.has(sameJob(j))) ?? null;
+  };
+
+  /**
+   * Opens the next job behind this one and has its resume and letter written while this form is filled in. The form is
+   * opened first because it can ask for no AI, and then nothing is written. Workday forms are behind a sign-in, so those wait their turn.
+   */
+  const getAhead = (current: ApplyJob): void => {
+    const job = wanted[0] !== undefined ? o.store.applyJob(wanted[0]) : all ? bestLeft(current) : null;
+    if (ahead && ahead.id !== job?.id) dropAhead();
+    const room = makeRoom || tabs.size + (tabs.has(current.id) ? 1 : 2) <= o.prefs().apply.maxOpenForms;
+    if (ahead || !job || job.id === current.id || isWorkday(job.url) || !room || freemem() < LOW_MEMORY || !context || stopper.signal.aborted) return;
+    const opened = tabBehind(context).then((page) => openForm(job, page));
+    ahead = { id: job.id, opened };
+    // Whatever goes wrong here comes up again, and is dealt with, when it's this job's turn.
+    void opened.then((got) => (got.frame && got.noAi === null ? writeDocuments(job, got.own) : undefined)).catch(() => {});
+  };
+  /** The form opened ahead of time, if it's this job's and still good. */
+  const takeAhead = async (id: number): Promise<Opened | null> => {
+    if (ahead?.id !== id) return null;
+    const { opened } = ahead;
+    ahead = null;
+    const got = await opened.catch(() => null);
+    if (!got || got.page.isClosed()) return null;
+    if (!got.frame || got.frame.isDetached()) { await got.page.close().catch(() => {}); return null; }
+    await got.page.bringToFront().catch(() => {});
+    return got;
+  };
+
+  const prepare = async (job: ApplyJob): Promise<void> => {
+    Object.assign(live, { job: { id: job.id, title: job.title, company: job.company }, step: "Opening the application", resume: [], letter: [], fields: [] });
+    tabs.get(job.id)?.close().catch(() => {});
+    const { page, url, status, frame, own, noAi } = (await takeAhead(job.id)) ?? (await openForm(job, await (await browser()).newPage()));
+    try {
       if (!frame) {
         const text = await page.locator("body").innerText().catch(() => "");
-        const seen = interpretPage({ status: res?.status() ?? 0, frames: [{ title: await page.title(), text, ld: [] }] }, job.title).kind;
+        const seen = interpretPage({ status, frames: [{ title: await page.title(), text, ld: [] }] }, job.title).kind;
         if (seen === "closed") o.store.closeJob(job.id);
         o.store.saveApplication(job.id, { state: "failed", url, needs: [], note: seen === "closed" ? "The posting has closed" : seen === "blocked" ? "The site refused, so apply from your own browser" : "I couldn't find a form on this page" }, Date.now());
         await page.close();
         return;
       }
-      const first = await read(frame);
-      const own = first.some(asksOwnDraft);
-      const labels = first.map((f) => `${f.label}\n${f.help ?? ""}\n${f.options.join("\n")}`).join("\n");
-      const noAi = asksNoAi(`${job.description}\n${labels}`);
-      await frame.evaluate(HOLD);
       if (!noAi) await writeDocuments(job, own);
+      getAhead(job);
       const { needs, ...done } = await fillForm(frame, job, noAi, own);
       await frame.evaluate(RELEASE);
       // Your record of what was filled in, and a way to look it over from the app.
@@ -647,6 +727,7 @@ export function createApplier(o: ApplierOptions) {
         const own = fields.some(asksOwnDraft);
         const noAi = asksNoAi(`${job.description}\n${fields.map((f) => `${f.label}\n${f.options.join("\n")}`).join("\n")}`);
         if (!noAi) await writeDocuments(job, own);
+        getAhead(job);
         const got = await fillForm(frame, job, noAi, own);
         for (const k of ["agreed", "guessed"] as const) done[k] = [...new Set([...done[k], ...got[k]])];
         if (got.needs.length) return await pauseAt(at, got.needs);
@@ -718,8 +799,7 @@ export function createApplier(o: ApplierOptions) {
         continue;
       }
       const id = wanted.shift();
-      const done = new Set(o.store.applications().map((a) => `${companyKey(a.company)}|${titleKey(a.title)}`));
-      const job = id ? o.store.applyJob(id) : o.store.jobsToApply(password.saved).find((j) => !done.has(`${companyKey(j.company)}|${titleKey(j.title)}`));
+      const job = id ? o.store.applyJob(id) : bestLeft();
       if (!job) { live.step = id ? "That job's form isn't one I can fill yet" : "Done: every posting I can fill has been prepared"; if (id) continue; break; }
       began = Date.now();
       try {
@@ -747,7 +827,7 @@ export function createApplier(o: ApplierOptions) {
     all = everything;
     stopper = new AbortController();
     Object.assign(live, idle(), { running: true, step: "Starting" });
-    void run().then(() => { if (stopper.signal.aborted) live.step = "Stopped"; }).catch((err: unknown) => { live.step = "Stopped"; live.note = err instanceof Error ? err.message : String(err); }).finally(() => { live.running = false; live.waitingUntil = null; });
+    void run().then(() => { if (stopper.signal.aborted) live.step = "Stopped"; }).catch((err: unknown) => { live.step = "Stopped"; live.note = err instanceof Error ? err.message : String(err); }).finally(() => { dropAhead(); live.running = false; live.waitingUntil = null; });
   };
 
   return {
