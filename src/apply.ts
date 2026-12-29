@@ -65,6 +65,14 @@ const LOW_MEMORY = 2 * 1024 ** 3;
 /** A choice in an open list. Lever's list of places isn't marked as one. */
 const CHOICE = `${OPTION}, .dropdown-location:visible`;
 
+/** The tab went away while it was being used. That says nothing about the application, so what was saved about it stays. */
+class TabClosed extends Error { constructor() { super("The tab was closed before I finished, so open it again"); } }
+/** Whether the tab is gone. Word of that can come a moment after the first thing that fails because of it. */
+const isGone = async (page: Page, said: unknown): Promise<boolean> => {
+  if (!page.isClosed() && /has been closed/.test(String(said))) await page.waitForEvent("close", { timeout: 1000 }).catch(() => {});
+  return page.isClosed();
+};
+
 /** An application form that has been opened and looked over, but not filled in. */
 interface Opened { page: Page; url: string; status: number; frame: Frame | null; /** The employer wants your own first draft. */ own: boolean; /** What the employer says about not using AI. */ noAi: string | null }
 
@@ -552,8 +560,9 @@ export function createApplier(o: ApplierOptions) {
       await frame.evaluate(HOLD);
       return { page, url, status, frame, own: first.some(asksOwnDraft), noAi: asksNoAi(`${job.description}\n${labels}`) };
     } catch (err) {
+      const gone = await isGone(page, err);
       await page.close().catch(() => {});
-      throw err;
+      throw gone ? new TabClosed() : err;
     }
   };
 
@@ -618,8 +627,9 @@ export function createApplier(o: ApplierOptions) {
       live.step = "Ready for you to check and submit";
       await sleep(pause * 10);
     } catch (err) {
+      const gone = await isGone(page, err);
       await page.close().catch(() => {});
-      throw err;
+      throw gone ? new TabClosed() : err;
     }
   };
 
@@ -640,12 +650,14 @@ export function createApplier(o: ApplierOptions) {
     if (!resumed) {
       const rules = await readRules(page, origin);
       if (rules === null || !workdayAllows(rules, url)) {
+        if (page.isClosed()) throw new TabClosed();
         await page.close().catch(() => {});
         return fail(rules === null ? "I couldn't check this employer's rules for programs. Try again later" : "This employer doesn't allow programs on its Workday site, so apply from your own browser");
       }
     }
     const done: Done = resumed ? before!.done : { agreed: [], guessed: [] };
     const keep = async (state: "ready" | "signin", needs: Need[], note: string, step: string) => {
+      if (await isGone(page, note)) throw new TabClosed();
       mkdirSync(`${o.dataDir}/documents`, { recursive: true });
       if (state === "ready") await page.screenshot({ path: `${o.dataDir}/documents/${job.id}-form.png`, fullPage: true }).catch(() => {});
       o.store.saveApplication(job.id, { state, url, needs, note: [note, noteOf(done)].filter(Boolean).join(" ") }, Date.now());
@@ -744,8 +756,9 @@ export function createApplier(o: ApplierOptions) {
       }
       throw new Error("This application has more pages than expected");
     } catch (err) {
+      const gone = await isGone(page, err);
       await page.close().catch(() => {});
-      throw err;
+      throw gone ? new TabClosed() : err;
     }
   };
 
@@ -815,6 +828,8 @@ export function createApplier(o: ApplierOptions) {
         // One that couldn't be prepared, such as a closed posting, doesn't use up a place in the batch.
         if (picked.delete(job.id) && live.batch && o.store.applications().find((a) => a.jobId === job.id)?.state !== "failed") live.batch.done++;
       } catch (err) {
+        // Closing the whole window stops everything, and is noticed a moment after its tabs are gone.
+        if (err instanceof TabClosed) for (let i = 0; i < 15 && !stopper.signal.aborted; i++) await sleep(100);
         if (stopper.signal.aborted) break;
         if (err instanceof ClaudeUnavailable && err.until) {
           wanted.unshift(job.id);
@@ -825,6 +840,12 @@ export function createApplier(o: ApplierOptions) {
         }
         picked.delete(job.id);
         if (err instanceof ClaudeUnavailable) throw err;
+        if (err instanceof TabClosed) {
+          const before = o.store.applications().find((a) => a.jobId === job.id)?.state;
+          if (before === "ready" || before === "signin") o.store.addNote(job.id, `${err.message}.`, Date.now());
+          else if (!before || before === "failed") o.store.saveApplication(job.id, { state: "failed", url: formUrl(job.url), needs: [], note: err.message }, Date.now());
+          continue;
+        }
         o.store.saveApplication(job.id, { state: "failed", url: formUrl(job.url), needs: [], note: err instanceof Error ? err.message.split("\n")[0]!.slice(0, 200) : String(err) }, Date.now());
         if (++failures.inARow >= 4) throw new Error("Four applications in a row failed, so I stopped. The last reason is in the list below.");
       }
