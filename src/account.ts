@@ -69,8 +69,20 @@ const VERIFY = /account verification|verify your (?:account|e-?mail|candidate)|v
 const EXISTS = /already (?:exists?|in use|registered|have an account|been used|associated)|account (?:already )?exists/i;
 const CAPTCHA = 'iframe[src*="recaptcha"][src*="bframe"], iframe[src*="hcaptcha.com"], iframe[src*="challenges.cloudflare.com"], iframe[src*="arkoselabs"]';
 
+const content = (page: Page): Promise<string> => page.locator('[data-automation-id="signInContent"]').first().innerText({ timeout: 200 }).catch(() => "");
+/**
+ * The sentences that weren't on the page before the button was pressed. Some employers always show a notice such as
+ * "check your email to verify your account", which says nothing about what just happened. Spaces are ignored, because
+ * Workday runs the lines together while it hides the page.
+ */
+export function newWords(now: string, before: string): string {
+  const bare = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+  const standing = bare(before);
+  return now.split(/[.!?\n]+/).filter((s) => bare(s) && !standing.includes(bare(s))).join(". ");
+}
+
 type Outcome = { kind: "in" | "verify" | "exists" | "form" | "captcha" } | { kind: "error"; why: string };
-async function outcome(page: Page, was: "new" | "in", heard: (what: string) => void): Promise<Outcome> {
+async function outcome(page: Page, was: "new" | "in", before: string, heard: (what: string) => void): Promise<Outcome> {
   for (let t = 0; t < 20_000; t += 300) {
     await sleep(300);
     const now = await stepNow(page).catch(() => null);
@@ -78,9 +90,10 @@ async function outcome(page: Page, was: "new" | "in", heard: (what: string) => v
     const box = await page.locator(CAPTCHA).first().boundingBox({ timeout: 200 }).catch(() => null);
     if (box && box.width > 150 && box.height > 150) return { kind: "captcha" };
     const said = (await page.locator('[data-automation-id="errorMessage"]:visible, [data-automation-id="inputAlert"]:visible, [role="alert"]:visible').allInnerTexts().catch(() => [])).join(" ").replace(/\s+/g, " ").trim();
-    const text = `${said} ${await page.locator('[data-automation-id="signInContent"]').first().innerText({ timeout: 200 }).catch(() => "")}`;
+    const shown = await content(page);
+    const text = `${said} ${shown}`;
     heard(`${new URL(page.url()).pathname.replace(/\/job\/.*(?=\/)/, "/job/…")} | ${text.replace(/\s+/g, " ").trim().slice(0, 300)}`);
-    if (VERIFY.test(text)) return { kind: "verify" };
+    if (VERIFY.test(said) || VERIFY.test(newWords(shown, before))) return { kind: "verify" };
     if (EXISTS.test(said)) return { kind: "exists" };
     if (said) return { kind: "error", why: said.slice(0, 200) };
     // Some employers simply show the sign-in form once the account exists, or go to a separate sign-in page.
@@ -178,7 +191,8 @@ export async function signIn(page: Page, o: SignInOptions): Promise<string | nul
     const listen = (r: Response): void => { void answered(r, host).then((a) => { if (a) o.heard(a); }).catch(() => {}); };
     page.on("response", listen);
     o.heard(mode === "new" ? "Pressing Create Account" : "Pressing Sign In");
-    const got = await press(page, submit).then(() => outcome(page, mode, (what) => { if (what !== last) o.heard(last = what); })).finally(() => page.off("response", listen));
+    const before = await content(page);
+    const got = await press(page, submit).then(() => outcome(page, mode, before, (what) => { if (what !== last) o.heard(last = what); })).finally(() => page.off("response", listen));
     o.heard(`Took that as: ${got.kind}`);
     if (got.kind === "in") return null;
     if (got.kind === "captcha") return "Workday wants proof that you're a person. Do that part yourself";
