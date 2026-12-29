@@ -24,10 +24,53 @@ const fail = (err) => { $("#apply-note").textContent = err.message; };
 export async function applyToJob(job) { await api("/api/apply/start", { jobId: job.jobId }); openWatch(job); }
 const startAll = async () => { await api("/api/apply/start", {}); openWatch(); };
 
+/** Whether you asked to be told when a batch is done, and the browser allows it. */
+const telling = () => "Notification" in window && Notification.permission === "granted" && localStorage.getItem("tell-when-done") === "on";
+const batch = { busy: false, jobs: new Set(), last: null, counted: 0 };
+
+/** Tells you once the whole batch is filled in: it finished, stopped by itself, or has as many forms open as you allow. */
+function followBatch({ live, applications }) {
+  const full = /forms are waiting for you/.test(live.step);
+  const busy = live.running && !full;
+  if (live.prepared < batch.counted) batch.counted = 0; // a new run
+  if (busy && live.job && live.job.id !== batch.last) batch.jobs.add(live.job.id);
+  const ended = batch.busy && !busy;
+  batch.busy = busy;
+  if (!ended) return;
+  // One form on its own isn't a batch, such as the next one that's filled in each time you submit one.
+  const many = batch.jobs.size > 1 || live.prepared - batch.counted > 1;
+  batch.jobs.clear();
+  batch.last = live.job?.id ?? null;
+  batch.counted = live.prepared;
+  const early = live.step === "Stopped";
+  if (!many || !telling() || (early && !live.note)) return; // with no reason given, you pressed Stop
+  const open = (state) => applications.filter((a) => a.open && a.state === state).length;
+  const signin = open("signin");
+  const n = new Notification(early ? "Filling in forms stopped early" : "The whole batch is filled in", {
+    body: early ? live.note : `Open in Chrome for you to check and submit: ${open("ready")}.${signin ? ` Waiting for you to sign in: ${signin}.` : ""}${full ? " More get filled in as you submit or close these." : ""}`,
+    tag: "batch", requireInteraction: true,
+  });
+  n.onclick = () => { window.focus(); n.close(); };
+}
+
+/** The switch for it. Turning it on shows one right away, so you can see that they get through. */
+function tellSwitch() {
+  const said = el("span", { className: "muted", role: "status" });
+  const box = el("input", { type: "checkbox", checked: telling(), onchange: async () => {
+    const wanted = box.checked;
+    const allowed = wanted && "Notification" in window && (await Notification.requestPermission()) === "granted";
+    localStorage.setItem("tell-when-done", allowed ? "on" : "off");
+    box.checked = allowed;
+    said.textContent = allowed ? "On. Keep this page open." : wanted ? "Your browser is blocking notifications from this page. Allow them in its site settings, then try again." : "";
+    if (allowed) new Notification("Notifications are on", { body: "You'll get one like this when the whole batch is filled in.", tag: "batch" });
+  } });
+  return el("label", { className: "toggle" }, box, "Tell me when the whole batch is filled in", said);
+}
+
 export function showApply(on) {
   visible = on;
   clearTimeout(timer);
-  if (on) void tick();
+  if (on || telling()) void tick();
 }
 
 function build(s) {
@@ -56,7 +99,7 @@ function build(s) {
       el("details", { open: !s.details.city }, el("summary", { textContent: "Your details" }), form),
       el("details", { open: !s.account.password }, el("summary", { textContent: "Workday account" }), account)),
     el("div", { className: "queue" },
-      el("div", { className: "now" }, el("div", {}, el("h2", { id: "apply-job" }), el("p", { id: "apply-step", role: "status" }), el("p", { id: "apply-note", className: "error" }), el("p", { id: "apply-plan", className: "muted" })),
+      el("div", { className: "now" }, el("div", {}, el("h2", { id: "apply-job" }), el("p", { id: "apply-step", role: "status" }), el("p", { id: "apply-note", className: "error" }), el("p", { id: "apply-plan", className: "muted" }), tellSwitch()),
         el("button", { id: "apply-start", type: "button", className: "primary", onclick: () => startAll().then(tick, fail) }), el("button", { id: "apply-watch", type: "button", textContent: "Watch", onclick: () => { openWatch(); void tick(); } }), el("button", { id: "apply-stop", type: "button", textContent: "Stop", onclick: () => api("/api/apply/stop", {}).then(tick, fail) })),
       el("div", { id: "applications" })));
   built = true;
@@ -88,6 +131,7 @@ async function tick() {
     if (!built) build(s);
     const { live } = s;
     busy = live.running;
+    followBatch(s);
     $("#apply-job").textContent = live.job ? `${live.job.title} · ${live.job.company}` : "Go through every posting";
     $("#apply-step").textContent = live.step ? stepText(live) : "For each one, best first: write a resume and cover letter, then fill in the form in Chrome. You press Submit, and it moves to the Applied tab.";
     $("#apply-note").textContent = live.note;
@@ -119,5 +163,5 @@ async function tick() {
       document.querySelector('[data-view="applied"] span').textContent = number(s.applications.filter((a) => a.state === "submitted").length);
     }
   } catch (err) { if (built) fail(err); }
-  if (visible) timer = setTimeout(tick, busy ? 500 : 3000);
+  if (visible || telling()) timer = setTimeout(tick, !visible ? 5000 : busy ? 500 : 3000);
 }
